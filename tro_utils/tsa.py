@@ -1,55 +1,126 @@
-"""Requesting and verifying RFC 3161 timestamps from FreeTSA.
+"""Requesting and verifying RFC 3161 timestamps.
 
-FreeTSA's certificates ship with tro-utils rather than being downloaded when a
-token is verified. The server only offers its current signing certificate, so
-a token signed by an earlier one could no longer be verified once FreeTSA
+A timestamp is requested from each of :data:`AUTHORITIES` in turn until one
+grants it, so that a TRO can still be signed while one of them is down: FreeTSA
+rejected every request for at least a day in December 2026.
+
+The authorities' certificates ship with tro-utils rather than being downloaded
+when a token is verified. FreeTSA only offers its current signing certificate,
+so a token signed by an earlier one could no longer be verified once FreeTSA
 replaced it.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import functools
 import importlib.resources
+import logging
 import subprocess
 import tempfile
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import rfc3161ng
 from pyasn1.codec.der import encoder
 from pyasn1.error import PyAsn1Error
 
-TSA_URL = "https://freetsa.org/tsr"
+if TYPE_CHECKING:
+    # importlib.resources.abc is new in Python 3.11
+    from importlib.resources.abc import Traversable
+
+logger = logging.getLogger(__name__)
 
 _CERTS = importlib.resources.files(__package__) / "certs"
-#: The one certificate trusted for timestamps.
-ROOT_CERTIFICATE = _CERTS / "freetsa-root.pem"
-#: Every signing certificate FreeTSA has used; untrusted unless they chain to
-#: :data:`ROOT_CERTIFICATE`.
-TSA_CERTIFICATES = _CERTS / "freetsa-tsa.pem"
 
 
-def request_token(payload: bytes) -> bytes:
+@dataclasses.dataclass(frozen=True)
+class Authority:
+    """A timestamp authority and the certificates that verify its tokens."""
+
+    name: str
+    url: str
+    #: The one certificate trusted for this authority's timestamps.
+    root: Traversable
+    #: Its intermediate and signing certificates; untrusted unless they chain
+    #: to :attr:`root`.
+    certificates: Traversable
+
+
+def _bundled(name: str, url: str, stem: str) -> Authority:
+    return Authority(name, url, _CERTS / f"{stem}-root.pem", _CERTS / f"{stem}-tsa.pem")
+
+
+FREETSA = _bundled("FreeTSA", "https://freetsa.org/tsr", "freetsa")
+DIGICERT = _bundled("DigiCert", "http://timestamp.digicert.com", "digicert")
+SECTIGO = _bundled("Sectigo", "http://timestamp.sectigo.com", "sectigo")
+
+#: Asked in this order. A token from any of them verifies, so removing one
+#: from this list would break every TRO it has timestamped.
+AUTHORITIES: tuple[Authority, ...] = (FREETSA, DIGICERT, SECTIGO)
+
+
+def request_token(
+    payload: bytes, authorities: Sequence[Authority] = AUTHORITIES
+) -> bytes:
     """Timestamp *payload* and return the DER-encoded response.
 
-    The response carries FreeTSA's signing certificate, so that it can be
-    verified without FreeTSA, or tro-utils, having to provide it later. It is
-    verified before it is returned, so that a rejection or a token for other
-    data is caught now rather than when the TRO is checked.
+    Each authority is asked in turn until one returns a token that verifies.
+    The response carries the authority's signing certificate, so that it can be
+    verified without the authority, or tro-utils, having to provide it later.
+    It is verified before it is returned, so that a token for other data is
+    caught now rather than when the TRO is checked.
 
     Raises:
-        RuntimeError: If FreeTSA's response does not timestamp *payload*.
+        RuntimeError: If no authority timestamps *payload*.
     """
-    timestamper = rfc3161ng.RemoteTimestamper(
-        TSA_URL, hashname="sha512", include_tsa_certificate=True
+    failures = []
+    for authority in authorities:
+        try:
+            return _request_from(authority, payload, authorities)
+        except (RuntimeError, ValueError, PyAsn1Error) as err:
+            logger.warning("No timestamp from %s: %s", authority.name, err)
+            failures.append(f"{authority.name}: {err}")
+    raise RuntimeError(
+        "No timestamp authority timestamped the TRO:\n  " + "\n  ".join(failures)
     )
-    response = encoder.encode(timestamper(data=payload, return_tsr=True))
+
+
+def _request_from(
+    authority: Authority, payload: bytes, authorities: Sequence[Authority]
+) -> bytes:
+    timestamper = rfc3161ng.RemoteTimestamper(
+        authority.url, hashname="sha512", include_tsa_certificate=True
+    )
+    # A network failure raises rfc3161ng.TimestampingError, a RuntimeError
+    response = timestamper(data=payload, return_tsr=True)
+    refusal = _refusal(response)
+    if refusal:
+        raise RuntimeError(f"{authority.url} refused the request: {refusal}")
+    response = encoder.encode(response)
     try:
-        verify_token(payload, response, quiet=True)
+        verify_token(payload, response, quiet=True, authorities=authorities)
     except (subprocess.CalledProcessError, RuntimeError) as err:
         raise RuntimeError(
-            f"The timestamp returned by {TSA_URL} does not verify: {err}"
+            f"The timestamp returned by {authority.url} does not verify: {err}"
         ) from err
     return response
+
+
+def _refusal(response: rfc3161ng.TimeStampResp) -> str | None:
+    """Say why the authority refused, or return None if it granted the request.
+
+    A refusal carries no token, so without this it would be reported only as a
+    response that is not a timestamp.
+    """
+    status = response["status"]
+    # 0 is granted, 1 granted with modifications
+    if int(status["status"]) in (0, 1):
+        return None
+    if status["statusString"].isValue:
+        return " ".join(str(text) for text in status["statusString"])
+    return f"status {int(status['status'])}"
 
 
 def token_time(response: bytes) -> datetime.datetime:
@@ -82,14 +153,24 @@ def _openssl_version() -> str:
     return result.stdout.strip() or "this openssl"
 
 
-def verify_token(payload: bytes, response: bytes, quiet: bool = False) -> None:
+def verify_token(
+    payload: bytes,
+    response: bytes,
+    quiet: bool = False,
+    authorities: Sequence[Authority] = AUTHORITIES,
+) -> None:
     """Check that the timestamp *response* timestamps *payload*.
+
+    A token verifies if it chains to the root of any of *authorities*, so a
+    TRO need not record which of them timestamped it. openssl accepts only a
+    signing certificate marked for timestamping alone, so trusting a root that
+    also issues other certificates does not make those valid here.
 
     The certificates are checked as of the time in the token, not now: a
     signing certificate that was valid when the token was made keeps the token
     valid after the certificate expires. That time is part of what the TSA
     signed, so it cannot be changed without failing the check, but it is the
-    TSA's word: anyone who obtained a key FreeTSA has retired could make tokens
+    TSA's word: anyone who obtained a key a TSA has retired could make tokens
     dated while its certificate was valid, and they would verify. Nothing
     checks revocation either.
 
@@ -97,6 +178,7 @@ def verify_token(payload: bytes, response: bytes, quiet: bool = False) -> None:
         payload: The timestamped data.
         response: The DER-encoded timestamp response.
         quiet: Don't pass on what openssl prints.
+        authorities: Whose certificates to trust.
 
     Raises:
         subprocess.CalledProcessError: If the token does not verify.
@@ -108,13 +190,20 @@ def verify_token(payload: bytes, response: bytes, quiet: bool = False) -> None:
     with (
         tempfile.NamedTemporaryFile() as data_f,
         tempfile.NamedTemporaryFile() as tsr_f,
-        importlib.resources.as_file(ROOT_CERTIFICATE) as root,
-        importlib.resources.as_file(TSA_CERTIFICATES) as untrusted,
+        tempfile.NamedTemporaryFile("w") as roots_f,
+        tempfile.NamedTemporaryFile("w") as untrusted_f,
     ):
         data_f.write(payload)
         data_f.flush()
         tsr_f.write(response)
         tsr_f.flush()
+        for authority in authorities:
+            # A PEM file need not end in a newline, and openssl cannot read
+            # two certificates run together on one line.
+            roots_f.write(authority.root.read_text() + "\n")
+            untrusted_f.write(authority.certificates.read_text() + "\n")
+        roots_f.flush()
+        untrusted_f.flush()
         args = [
             "openssl",
             "ts",
@@ -124,9 +213,9 @@ def verify_token(payload: bytes, response: bytes, quiet: bool = False) -> None:
             "-in",
             tsr_f.name,
             "-CAfile",
-            str(root),
+            roots_f.name,
             "-untrusted",
-            str(untrusted),
+            untrusted_f.name,
         ]
         if attime:
             args += ["-attime", str(int(signed_at.timestamp()))]

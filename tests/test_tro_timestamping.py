@@ -10,15 +10,23 @@ import subprocess
 from unittest.mock import MagicMock, patch
 
 import pytest
+import rfc3161ng
 from click.testing import CliRunner
 
-from tro_utils import __version__
+from tro_utils import __version__, tsa
 from tro_utils.cli import cli
 from tro_utils.tro_utils import TRO
 
 from tests.helpers import create_tro_with_gpg
 
 TSA_DATA = pathlib.Path(__file__).parent / "data" / "tsa"
+
+
+def _granted():
+    """A decoded response granting the request; the tests mock its encoding."""
+    return rfc3161ng.decode_timestamp_response(
+        (TSA_DATA / "freetsa-2026.tsr").read_bytes()
+    )
 
 
 def _write_tsr(path):
@@ -47,9 +55,8 @@ class TestTROTimestamping:
         mock_encode.return_value = b"encoded_tsr_data"
 
         # Mock the timestamper
-        mock_tsr = MagicMock()
-        mock_ts_instance = MagicMock()
-        mock_ts_instance.return_value = mock_tsr
+        mock_tsr = _granted()
+        mock_ts_instance = MagicMock(return_value=mock_tsr)
         mock_timestamper.return_value = mock_ts_instance
 
         tro = create_tro_with_gpg(
@@ -74,7 +81,10 @@ class TestTROTimestamping:
         mock_ts_instance.assert_called_once()
         # The response is checked before it is saved
         mock_verify_token.assert_called_once_with(
-            mock_ts_instance.call_args.kwargs["data"], b"encoded_tsr_data", quiet=True
+            mock_ts_instance.call_args.kwargs["data"],
+            b"encoded_tsr_data",
+            quiet=True,
+            authorities=tsa.AUTHORITIES,
         )
 
         # Verify TSR file was created
@@ -107,6 +117,16 @@ class TestTROTimestamping:
         with open(tro.sig_filename, "wb") as f:
             f.write(b"fake sig data")
 
+        # The certificate files are temporary, so read them while they exist
+        trusted = {}
+
+        def check_call(args, **kwargs):
+            for option in ("-CAfile", "-untrusted"):
+                path = pathlib.Path(args[args.index(option) + 1])
+                trusted[option] = path.read_text()
+
+        mock_check_call.side_effect = check_call
+
         # Verify timestamp
         tro.verify_timestamp()
 
@@ -120,8 +140,9 @@ class TestTROTimestamping:
         assert call_args[call_args.index("-attime") + 1] == str(
             int(signed_at.timestamp())
         )
-        assert call_args[call_args.index("-CAfile") + 1].endswith("freetsa-root.pem")
-        assert call_args[call_args.index("-untrusted") + 1].endswith("freetsa-tsa.pem")
+        for authority in tsa.AUTHORITIES:
+            assert authority.root.read_text() in trusted["-CAfile"]
+            assert authority.certificates.read_text() in trusted["-untrusted"]
 
     @patch("subprocess.check_call")
     @patch("tro_utils.tsa.encoder.encode")
@@ -143,7 +164,7 @@ class TestTROTimestamping:
         to disk, otherwise a signed TRO fails its own ``verify_timestamp()``.
         """
         mock_encode.return_value = (TSA_DATA / "freetsa-2026.tsr").read_bytes()
-        mock_tsr = MagicMock()
+        mock_tsr = _granted()
         mock_ts_instance = MagicMock(return_value=mock_tsr)
         mock_timestamper.return_value = mock_ts_instance
 
