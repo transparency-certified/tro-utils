@@ -125,26 +125,66 @@ def test_old_openssl_still_verifies_current_certificate(old_openssl):
     tsa.verify_token(_payload("freetsa-2026"), _response("freetsa-2026"), quiet=True)
 
 
+@pytest.mark.parametrize("name", ["digicert-2026", "sectigo-2026"])
+def test_verify_without_partial_chain(name):
+    """Without -partial_chain only FreeTSA's self-signed root can be trusted."""
+    with patch.object(tsa, "_openssl_supports_partial_chain", return_value=False):
+        tsa.verify_token(
+            _payload("freetsa-2026"), _response("freetsa-2026"), quiet=True
+        )
+        with pytest.raises(RuntimeError, match="from DigiCert or Sectigo"):
+            tsa.verify_token(_payload(name), _response(name), quiet=True)
+
+
+@pytest.mark.parametrize(
+    "authority, anchor",
+    [
+        (tsa.DIGICERT, "DigiCert Trusted G4 TimeStamping RSA4096 SHA256 2025 CA1"),
+        (tsa.SECTIGO, "Sectigo Public Time Stamping Root R46"),
+    ],
+    ids=["DigiCert", "Sectigo"],
+)
+def test_anchor_is_the_timestamping_ca(authority, anchor):
+    """Not a general public root, under which others' timestamps would verify."""
+    subject = subprocess.run(
+        ["openssl", "x509", "-noout", "-subject"],
+        input=authority.anchor.read_text(),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert subject.rstrip().endswith(f"CN = {anchor}")
+
+
 def test_this_openssl_supports_attime():
     """The rest of these tests assume an openssl that checks as of a time."""
     tsa._openssl_supports_attime.cache_clear()
     assert tsa._openssl_supports_attime()
 
 
+def test_this_openssl_supports_partial_chain():
+    """The rest of these tests assume an openssl that takes -partial_chain."""
+    tsa._openssl_supports_partial_chain.cache_clear()
+    assert tsa._openssl_supports_partial_chain()
+
+
 def test_detects_openssl_without_attime():
     usage = MagicMock(stdout="", stderr="usage: ts -verify [-untrusted file]\n")
     tsa._openssl_supports_attime.cache_clear()
+    tsa._openssl_supports_partial_chain.cache_clear()
     try:
         with patch.object(tsa.subprocess, "run", return_value=usage):
             assert not tsa._openssl_supports_attime()
+            assert not tsa._openssl_supports_partial_chain()
     finally:
         tsa._openssl_supports_attime.cache_clear()
+        tsa._openssl_supports_partial_chain.cache_clear()
 
 
 def test_verify_without_bundled_signing_certificates():
     """A token that carries its certificate needs only the root."""
     # openssl refuses an -untrusted file without certificates
-    roots_only = [dataclasses.replace(tsa.FREETSA, certificates=tsa.FREETSA.root)]
+    roots_only = [dataclasses.replace(tsa.FREETSA, certificates=tsa.FREETSA.anchor)]
 
     tsa.verify_token(
         _payload("freetsa-2026"),
@@ -168,8 +208,12 @@ def test_verify_rejects_other_payload(name):
 
 
 def test_verify_rejects_untrusted_root():
-    """The signing certificates alone are not trusted."""
-    no_root = [dataclasses.replace(tsa.FREETSA, root=tsa.FREETSA.certificates)]
+    """The signing certificates are not trusted without their own anchor.
+
+    Whatever is an anchor is trusted, by -partial_chain even if it is not
+    self-signed, so the anchor here is another authority's.
+    """
+    no_root = [dataclasses.replace(tsa.FREETSA, anchor=tsa.DIGICERT.anchor)]
 
     with pytest.raises(subprocess.CalledProcessError):
         tsa.verify_token(
@@ -211,7 +255,10 @@ def test_request_token():
 
     assert response == _response("freetsa-2026")
     timestamper.assert_called_once_with(
-        "https://freetsa.org/tsr", hashname="sha512", include_tsa_certificate=True
+        "https://freetsa.org/tsr",
+        hashname="sha512",
+        include_tsa_certificate=True,
+        timeout=tsa.TIMEOUT,
     )
 
 
@@ -227,8 +274,31 @@ def test_request_token_falls_back_on_refusal(caplog):
         tsa.FREETSA.url,
         tsa.DIGICERT.url,
     ]
-    # Why FreeTSA was skipped is said in its own words
-    assert "refused the request: Error during serial number generation." in caplog.text
+    # Why FreeTSA was skipped is said once, in its own words
+    [record] = caplog.records
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == (
+        "Timestamped by DigiCert instead. FreeTSA: https://freetsa.org/tsr "
+        "refused the request: Error during serial number generation."
+    )
+
+
+def test_request_token_checks_only_the_authority_asked():
+    """A token from another authority is not accepted from this one's URL.
+
+    DigiCert and Sectigo are reached over plain http, so whatever answers at
+    one's address could hand back a token signed under another's anchor.
+    """
+    answers = _all_answer(_response("digicert-2026"))
+    with _timestampers(answers) as timestamper:
+        response = tsa.request_token(_payload("digicert-2026"))
+
+    assert response == _response("digicert-2026")
+    # FreeTSA "answered" with a DigiCert token, which was refused
+    assert [c.args[0] for c in timestamper.call_args_list] == [
+        tsa.FREETSA.url,
+        tsa.DIGICERT.url,
+    ]
 
 
 def test_request_token_falls_back_on_network_failure():
@@ -241,16 +311,31 @@ def test_request_token_falls_back_on_network_failure():
     assert response == _response("sectigo-2026")
 
 
-def test_request_token_says_why_each_authority_failed():
+def test_request_token_says_why_each_authority_failed(caplog):
     answers = _all_answer(_response("freetsa-rejected"))
-    answers[tsa.SECTIGO.url] = rfc3161ng.TimestampingError("Unable to send")
-    with _timestampers(answers), pytest.raises(RuntimeError) as err:
+    # As rfc3161ng raises it: a message and the exception that caused it
+    answers[tsa.SECTIGO.url] = rfc3161ng.TimestampingError(
+        "Unable to send the request to 'http://timestamp.sectigo.com'",
+        ConnectionError("Connection refused"),
+    )
+    with (
+        caplog.at_level(logging.WARNING, logger=tsa.__name__),
+        _timestampers(answers),
+        pytest.raises(RuntimeError) as err,
+    ):
         tsa.request_token(_payload("freetsa-2026"))
 
-    message = str(err.value)
-    assert "FreeTSA: https://freetsa.org/tsr refused the request" in message
-    assert "DigiCert: http://timestamp.digicert.com refused the request" in message
-    assert "Sectigo: " in message
+    assert str(err.value) == (
+        "No timestamp authority timestamped the TRO:\n"
+        "  FreeTSA: https://freetsa.org/tsr refused the request: "
+        "Error during serial number generation.\n"
+        "  DigiCert: http://timestamp.digicert.com refused the request: "
+        "Error during serial number generation.\n"
+        "  Sectigo: Unable to send the request to 'http://timestamp.sectigo.com': "
+        "Connection refused"
+    )
+    # Said once, by the error, rather than also as warnings
+    assert not caplog.records
 
 
 def test_request_token_rejects_token_for_other_data():
@@ -268,5 +353,12 @@ def test_refusal_without_text():
 
 @pytest.mark.parametrize("authority", tsa.AUTHORITIES, ids=lambda a: a.name)
 def test_certificates_are_installed(authority):
-    for resource in (authority.root, authority.certificates):
+    for resource in (authority.anchor, authority.certificates):
         assert "-----BEGIN CERTIFICATE-----" in resource.read_text()
+
+
+def test_names_from_0_5_4():
+    """The constants tro-utils 0.5.4 exported still name FreeTSA's."""
+    assert tsa.TSA_URL == "https://freetsa.org/tsr"
+    assert tsa.ROOT_CERTIFICATE.read_text() == tsa.FREETSA.anchor.read_text()
+    assert tsa.TSA_CERTIFICATES.read_text() == tsa.FREETSA.certificates.read_text()

@@ -34,6 +34,10 @@ logger = logging.getLogger(__name__)
 
 _CERTS = importlib.resources.files(__package__) / "certs"
 
+#: Seconds to wait for each authority, so that one that hangs delays signing
+#: by this much rather than by rfc3161ng's default of 10.
+TIMEOUT = 5
+
 
 @dataclasses.dataclass(frozen=True)
 class Authority:
@@ -41,24 +45,50 @@ class Authority:
 
     name: str
     url: str
-    #: The one certificate trusted for this authority's timestamps.
-    root: Traversable
-    #: Its intermediate and signing certificates; untrusted unless they chain
-    #: to :attr:`root`.
+    #: The one certificate trusted for this authority's timestamps: the most
+    #: specific CA its tokens chain to, so that trusting it does not also
+    #: trust other timestamping services under a general public root.
+    anchor: Traversable
+    #: Its other CA and signing certificates; untrusted unless they chain to
+    #: :attr:`anchor`.
     certificates: Traversable
 
 
-def _bundled(name: str, url: str, stem: str) -> Authority:
-    return Authority(name, url, _CERTS / f"{stem}-root.pem", _CERTS / f"{stem}-tsa.pem")
-
-
-FREETSA = _bundled("FreeTSA", "https://freetsa.org/tsr", "freetsa")
-DIGICERT = _bundled("DigiCert", "http://timestamp.digicert.com", "digicert")
-SECTIGO = _bundled("Sectigo", "http://timestamp.sectigo.com", "sectigo")
+FREETSA = Authority(
+    "FreeTSA",
+    "https://freetsa.org/tsr",
+    _CERTS / "freetsa-root.pem",
+    _CERTS / "freetsa-tsa.pem",
+)
+# Anchored on DigiCert's timestamping CA rather than on DigiCert Trusted Root
+# G4, which also certifies other organisations' timestamping services.
+DIGICERT = Authority(
+    "DigiCert",
+    "http://timestamp.digicert.com",
+    _CERTS / "digicert-anchor.pem",
+    _CERTS / "digicert-tsa.pem",
+)
+# Anchored on Sectigo's timestamping root rather than on the USERTrust root
+# above it, which certifies far more than timestamping. It is the copy of that
+# root cross-signed by USERTrust, not the self-signed one: Sectigo's tokens
+# name each certificate of their chain by hash, the cross-signed one among
+# them, and openssl rejects a chain through a certificate the token does not
+# name.
+SECTIGO = Authority(
+    "Sectigo",
+    "http://timestamp.sectigo.com",
+    _CERTS / "sectigo-anchor.pem",
+    _CERTS / "sectigo-tsa.pem",
+)
 
 #: Asked in this order. A token from any of them verifies, so removing one
 #: from this list would break every TRO it has timestamped.
 AUTHORITIES: tuple[Authority, ...] = (FREETSA, DIGICERT, SECTIGO)
+
+# The names tro-utils 0.5.4 exported, when FreeTSA was the only authority.
+TSA_URL = FREETSA.url
+ROOT_CERTIFICATE = FREETSA.anchor
+TSA_CERTIFICATES = FREETSA.certificates
 
 
 def request_token(
@@ -72,26 +102,35 @@ def request_token(
     It is verified before it is returned, so that a token for other data is
     caught now rather than when the TRO is checked.
 
+    When an authority other than the first one timestamps it, why the ones
+    before it did not is logged as a warning.
+
     Raises:
         RuntimeError: If no authority timestamps *payload*.
     """
     failures = []
     for authority in authorities:
         try:
-            return _request_from(authority, payload, authorities)
+            response = _request_from(authority, payload)
         except (RuntimeError, ValueError, PyAsn1Error) as err:
-            logger.warning("No timestamp from %s: %s", authority.name, err)
-            failures.append(f"{authority.name}: {err}")
+            failures.append(f"{authority.name}: {_reason(err)}")
+            continue
+        if failures:
+            logger.warning(
+                "Timestamped by %s instead. %s", authority.name, "; ".join(failures)
+            )
+        return response
     raise RuntimeError(
         "No timestamp authority timestamped the TRO:\n  " + "\n  ".join(failures)
     )
 
 
-def _request_from(
-    authority: Authority, payload: bytes, authorities: Sequence[Authority]
-) -> bytes:
+def _request_from(authority: Authority, payload: bytes) -> bytes:
     timestamper = rfc3161ng.RemoteTimestamper(
-        authority.url, hashname="sha512", include_tsa_certificate=True
+        authority.url,
+        hashname="sha512",
+        include_tsa_certificate=True,
+        timeout=TIMEOUT,
     )
     # A network failure raises rfc3161ng.TimestampingError, a RuntimeError
     response = timestamper(data=payload, return_tsr=True)
@@ -99,13 +138,24 @@ def _request_from(
     if refusal:
         raise RuntimeError(f"{authority.url} refused the request: {refusal}")
     response = encoder.encode(response)
+    # Only the authority that was asked: DigiCert and Sectigo are reached over
+    # plain http, so whatever answers may not be them.
     try:
-        verify_token(payload, response, quiet=True, authorities=authorities)
+        verify_token(payload, response, quiet=True, authorities=[authority])
     except (subprocess.CalledProcessError, RuntimeError) as err:
         raise RuntimeError(
             f"The timestamp returned by {authority.url} does not verify: {err}"
         ) from err
     return response
+
+
+def _reason(err: Exception) -> str:
+    """Say why a request failed, in one line."""
+    # rfc3161ng raises TimestampingError(message, cause), whose str() is the
+    # repr of that tuple.
+    if isinstance(err, rfc3161ng.TimestampingError) and len(err.args) == 2:
+        return f"{err.args[0]}: {err.args[1]}"
+    return str(err)
 
 
 def _refusal(response: rfc3161ng.TimeStampResp) -> str | None:
@@ -134,16 +184,30 @@ def token_time(response: bytes) -> datetime.datetime:
         ) from err
 
 
+def _openssl_ts_help() -> str:
+    result = subprocess.run(
+        ["openssl", "ts", "-help"], capture_output=True, text=True, check=False
+    )
+    return result.stdout + result.stderr
+
+
 @functools.cache
 def _openssl_supports_attime() -> bool:
     """Whether ``openssl ts -verify`` takes ``-attime``.
 
     LibreSSL, which macOS ships as openssl, and old OpenSSL releases do not.
     """
-    result = subprocess.run(
-        ["openssl", "ts", "-help"], capture_output=True, text=True, check=False
-    )
-    return "-attime" in result.stdout + result.stderr
+    return "-attime" in _openssl_ts_help()
+
+
+@functools.cache
+def _openssl_supports_partial_chain() -> bool:
+    """Whether ``openssl ts -verify`` takes ``-partial_chain``.
+
+    Without it only a self-signed certificate can be trusted, so DigiCert's and
+    Sectigo's tokens cannot verify.
+    """
+    return "-partial_chain" in _openssl_ts_help()
 
 
 def _openssl_version() -> str:
@@ -161,10 +225,10 @@ def verify_token(
 ) -> None:
     """Check that the timestamp *response* timestamps *payload*.
 
-    A token verifies if it chains to the root of any of *authorities*, so a
-    TRO need not record which of them timestamped it. openssl accepts only a
-    signing certificate marked for timestamping alone, so trusting a root that
-    also issues other certificates does not make those valid here.
+    A token verifies if it chains to the anchor of any of *authorities*, so a
+    TRO need not record which of them timestamped it. Each anchor is trusted
+    for whatever timestamping certificates it issues, and only for those:
+    openssl accepts only a signing certificate marked for timestamping alone.
 
     The certificates are checked as of the time in the token, not now: a
     signing certificate that was valid when the token was made keeps the token
@@ -183,14 +247,15 @@ def verify_token(
     Raises:
         subprocess.CalledProcessError: If the token does not verify.
         RuntimeError: If *response* holds no timestamp token, or if it fails
-            to verify with an openssl that cannot check it as of its own time.
+            to verify with an openssl that cannot check every token.
     """
     signed_at = token_time(response)
     attime = _openssl_supports_attime()
+    partial_chain = _openssl_supports_partial_chain()
     with (
         tempfile.NamedTemporaryFile() as data_f,
         tempfile.NamedTemporaryFile() as tsr_f,
-        tempfile.NamedTemporaryFile("w") as roots_f,
+        tempfile.NamedTemporaryFile("w") as anchors_f,
         tempfile.NamedTemporaryFile("w") as untrusted_f,
     ):
         data_f.write(payload)
@@ -200,9 +265,9 @@ def verify_token(
         for authority in authorities:
             # A PEM file need not end in a newline, and openssl cannot read
             # two certificates run together on one line.
-            roots_f.write(authority.root.read_text() + "\n")
+            anchors_f.write(authority.anchor.read_text() + "\n")
             untrusted_f.write(authority.certificates.read_text() + "\n")
-        roots_f.flush()
+        anchors_f.flush()
         untrusted_f.flush()
         args = [
             "openssl",
@@ -213,12 +278,16 @@ def verify_token(
             "-in",
             tsr_f.name,
             "-CAfile",
-            roots_f.name,
+            anchors_f.name,
             "-untrusted",
             untrusted_f.name,
         ]
         if attime:
             args += ["-attime", str(int(signed_at.timestamp()))]
+        if partial_chain:
+            # Every certificate in the -CAfile is an anchor, not only a
+            # self-signed one; it holds nothing but the anchors.
+            args.append("-partial_chain")
         try:
             if quiet:
                 subprocess.check_call(
@@ -227,12 +296,17 @@ def verify_token(
             else:
                 subprocess.check_call(args)
         except subprocess.CalledProcessError as err:
-            if attime:
+            cannot = []
+            if not attime:
+                # Checked as of now, a token whose certificate has since
+                # expired fails as if it had been tampered with.
+                cannot.append("check a timestamp as of the time it was made")
+            if not partial_chain:
+                cannot.append("check a timestamp from DigiCert or Sectigo")
+            if not cannot:
                 raise
-            # Checked as of now, a token whose certificate has since expired
-            # fails as if it had been tampered with.
             raise RuntimeError(
                 f"Timestamp verification failed, possibly only because "
-                f"{_openssl_version()} cannot check a timestamp as of the time "
-                "it was made. Verify with OpenSSL 1.1.1 or later."
+                f"{_openssl_version()} cannot {' or '.join(cannot)}. "
+                "Verify with OpenSSL 1.1.1 or later."
             ) from err

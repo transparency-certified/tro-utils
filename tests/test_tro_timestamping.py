@@ -76,7 +76,10 @@ class TestTROTimestamping:
 
         # Verify timestamper was called
         mock_timestamper.assert_called_once_with(
-            "https://freetsa.org/tsr", hashname="sha512", include_tsa_certificate=True
+            "https://freetsa.org/tsr",
+            hashname="sha512",
+            include_tsa_certificate=True,
+            timeout=tsa.TIMEOUT,
         )
         mock_ts_instance.assert_called_once()
         # The response is checked before it is saved
@@ -84,7 +87,7 @@ class TestTROTimestamping:
             mock_ts_instance.call_args.kwargs["data"],
             b"encoded_tsr_data",
             quiet=True,
-            authorities=tsa.AUTHORITIES,
+            authorities=[tsa.FREETSA],
         )
 
         # Verify TSR file was created
@@ -141,7 +144,7 @@ class TestTROTimestamping:
             int(signed_at.timestamp())
         )
         for authority in tsa.AUTHORITIES:
-            assert authority.root.read_text() in trusted["-CAfile"]
+            assert authority.anchor.read_text() in trusted["-CAfile"]
             assert authority.certificates.read_text() in trusted["-untrusted"]
 
     @patch("subprocess.check_call")
@@ -372,3 +375,40 @@ class TestCreatedWithMismatch:
         assert result.exit_code == 1
         assert "not an RFC 3161 response" in result.output
         assert isinstance(result.exception, SystemExit)
+
+
+@patch("tro_utils.tsa.request_token")
+def test_cli_sign_reports_failure(
+    mock_request_token, temp_workspace, tmp_path, gpg_setup, trs_profile
+):
+    """When no authority timestamps the TRO, sign says why, not a traceback."""
+    mock_request_token.side_effect = RuntimeError(
+        "No timestamp authority timestamped the TRO:\n  FreeTSA: refused"
+    )
+    tro = create_tro_with_gpg(
+        filepath=str(tmp_path / "test_tro.jsonld"),
+        gpg_setup=gpg_setup,
+        profile=trs_profile,
+        gpg_fingerprint=gpg_setup["fingerprint"],
+        gpg_passphrase=gpg_setup["passphrase"],
+    )
+    tro.add_arrangement(str(temp_workspace), comment="Test")
+    tro.save()
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "--declaration",
+            tro.tro_filename,
+            "--gpg-fingerprint",
+            gpg_setup["fingerprint"],
+            "--gpg-passphrase",
+            gpg_setup["passphrase"],
+            "sign",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert "Error: No timestamp authority timestamped the TRO" in result.output
+    assert isinstance(result.exception, SystemExit)
+    mock_request_token.assert_called_once()
