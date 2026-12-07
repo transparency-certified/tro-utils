@@ -18,6 +18,7 @@ import dataclasses
 import datetime
 import logging
 import pathlib
+import re
 import subprocess
 from unittest.mock import MagicMock, patch
 
@@ -153,7 +154,8 @@ def test_anchor_is_the_timestamping_ca(authority, anchor):
         text=True,
         check=True,
     ).stdout
-    assert subject.rstrip().endswith(f"CN = {anchor}")
+    # OpenSSL 3.0 prints "CN = name", later releases "CN=name"
+    assert re.search(r"CN ?= ?([^,]*)$", subject.rstrip()).group(1) == anchor
 
 
 def test_this_openssl_supports_attime():
