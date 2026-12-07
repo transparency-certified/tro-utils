@@ -608,7 +608,10 @@ def sign(ctx):
         gpg_passphrase=gpg_passphrase,
         profile=profile,
     )
-    tro.request_timestamp()
+    try:
+        tro.request_timestamp()
+    except RuntimeError as err:
+        raise click.ClickException(str(err)) from err
 
 
 @cli.command(help="Generate a report of the TRO", name="report")
