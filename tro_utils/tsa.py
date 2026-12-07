@@ -52,6 +52,9 @@ class Authority:
     #: Its other CA and signing certificates; untrusted unless they chain to
     #: :attr:`anchor`.
     certificates: Traversable
+    #: Whether :attr:`anchor` is not self-signed, so that only an openssl that
+    #: takes ``-partial_chain`` can verify this authority's tokens.
+    needs_partial_chain: bool = False
 
 
 FREETSA = Authority(
@@ -61,12 +64,15 @@ FREETSA = Authority(
     _CERTS / "freetsa-tsa.pem",
 )
 # Anchored on DigiCert's timestamping CA rather than on DigiCert Trusted Root
-# G4, which also certifies other organisations' timestamping services.
+# G4, which also certifies other organisations' timestamping services. The CA
+# is dated (2025 CA1); once DigiCert signs from a newer one, its tokens stop
+# verifying until that CA is bundled here. TRO_UTILS_LIVE_TSA=1 pytest checks.
 DIGICERT = Authority(
     "DigiCert",
     "http://timestamp.digicert.com",
     _CERTS / "digicert-anchor.pem",
     _CERTS / "digicert-tsa.pem",
+    needs_partial_chain=True,
 )
 # Anchored on Sectigo's timestamping root rather than on the USERTrust root
 # above it, which certifies far more than timestamping. It is the copy of that
@@ -79,6 +85,7 @@ SECTIGO = Authority(
     "http://timestamp.sectigo.com",
     _CERTS / "sectigo-anchor.pem",
     _CERTS / "sectigo-tsa.pem",
+    needs_partial_chain=True,
 )
 
 #: Asked in this order. A token from any of them verifies, so removing one
@@ -110,6 +117,13 @@ def request_token(
     """
     failures = []
     for authority in authorities:
+        if authority.needs_partial_chain and not _openssl_supports_partial_chain():
+            # Its token could only be thrown away, after up to TIMEOUT
+            failures.append(
+                f"{authority.name}: not asked, as {_openssl_version()} cannot "
+                "verify its timestamps (no -partial_chain)"
+            )
+            continue
         try:
             response = _request_from(authority, payload)
         except (RuntimeError, ValueError, PyAsn1Error) as err:
@@ -135,14 +149,21 @@ def _request_from(authority: Authority, payload: bytes) -> bytes:
     # A network failure raises rfc3161ng.TimestampingError, a RuntimeError
     response = timestamper(data=payload, return_tsr=True)
     refusal = _refusal(response)
-    if refusal:
+    if refusal is not None:
         raise RuntimeError(f"{authority.url} refused the request: {refusal}")
     response = encoder.encode(response)
     # Only the authority that was asked: DigiCert and Sectigo are reached over
     # plain http, so whatever answers may not be them.
     try:
         verify_token(payload, response, quiet=True, authorities=[authority])
-    except (subprocess.CalledProcessError, RuntimeError) as err:
+    except subprocess.CalledProcessError as err:
+        raise RuntimeError(
+            f"The timestamp returned by {authority.url} does not verify with "
+            f"the certificates tro-utils bundles for {authority.name}. Either "
+            "it does not timestamp this TRO, or the authority now signs from "
+            "a CA that this tro-utils does not know."
+        ) from err
+    except RuntimeError as err:
         raise RuntimeError(
             f"The timestamp returned by {authority.url} does not verify: {err}"
         ) from err
@@ -168,9 +189,11 @@ def _refusal(response: rfc3161ng.TimeStampResp) -> str | None:
     # 0 is granted, 1 granted with modifications
     if int(status["status"]) in (0, 1):
         return None
+    text = ""
     if status["statusString"].isValue:
-        return " ".join(str(text) for text in status["statusString"])
-    return f"status {int(status['status'])}"
+        text = " ".join(str(s) for s in status["statusString"]).strip()
+    # Never empty, which a caller could mistake for no refusal
+    return text or f"status {int(status['status'])}"
 
 
 def token_time(response: bytes) -> datetime.datetime:

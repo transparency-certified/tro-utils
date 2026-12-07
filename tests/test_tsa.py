@@ -17,6 +17,7 @@ These run openssl on real responses:
 import dataclasses
 import datetime
 import logging
+import os
 import pathlib
 import re
 import subprocess
@@ -351,6 +352,70 @@ def test_request_token_rejects_token_for_other_data():
 def test_refusal_without_text():
     response = rfc3161ng.decode_timestamp_response(_rejection())
     assert tsa._refusal(response) == "status 2"
+
+
+def test_refusal_with_empty_text():
+    """An empty reason is still a refusal, not a granted request."""
+    status = rfc3161ng.PKIStatusInfo()
+    status["status"] = 2
+    status.setComponentByName("statusString")
+    status["statusString"].append("")
+    response = rfc3161ng.TimeStampResp()
+    response["status"] = status
+    decoded = rfc3161ng.decode_timestamp_response(encoder.encode(response))
+
+    assert tsa._refusal(decoded) == "status 2"
+    with (
+        _timestampers(_all_answer(encoder.encode(response))),
+        pytest.raises(RuntimeError) as err,
+    ):
+        tsa.request_token(_payload("freetsa-2026"))
+    assert "FreeTSA: https://freetsa.org/tsr refused the request: status 2" in str(
+        err.value
+    )
+
+
+def test_request_token_skips_what_openssl_cannot_verify():
+    """Without -partial_chain, DigiCert and Sectigo are not even asked."""
+    answers = _all_answer(_response("freetsa-rejected"))
+    with (
+        patch.object(tsa, "_openssl_supports_partial_chain", return_value=False),
+        _timestampers(answers) as timestamper,
+        pytest.raises(RuntimeError) as err,
+    ):
+        tsa.request_token(_payload("freetsa-2026"))
+
+    assert [c.args[0] for c in timestamper.call_args_list] == [tsa.FREETSA.url]
+    message = str(err.value)
+    for name in ("DigiCert", "Sectigo"):
+        assert f"{name}: not asked, as " in message
+        assert "cannot verify its timestamps (no -partial_chain)" in message
+
+
+def test_request_token_says_when_a_token_does_not_verify():
+    """A token the bundled certificates reject names both likely causes."""
+    answers = {tsa.DIGICERT.url: _response("sectigo-2026")}
+    with _timestampers(answers), pytest.raises(RuntimeError) as err:
+        tsa.request_token(_payload("sectigo-2026"), authorities=[tsa.DIGICERT])
+
+    assert "does not verify with the certificates tro-utils bundles for DigiCert" in (
+        str(err.value)
+    )
+    assert "now signs from a CA that this tro-utils does not know" in str(err.value)
+
+
+@pytest.mark.skipif(
+    not os.environ.get("TRO_UTILS_LIVE_TSA"),
+    reason="contacts the authorities; set TRO_UTILS_LIVE_TSA=1 to run",
+)
+@pytest.mark.parametrize("authority", tsa.AUTHORITIES, ids=lambda a: a.name)
+def test_live(authority):
+    """Each authority grants a timestamp that its bundled certificates verify.
+
+    Fails once an authority signs from a CA tro-utils does not bundle, which
+    nothing else notices while an earlier authority in the list is working.
+    """
+    tsa.request_token(b"tro-utils live check\n", authorities=[authority])
 
 
 @pytest.mark.parametrize("authority", tsa.AUTHORITIES, ids=lambda a: a.name)
