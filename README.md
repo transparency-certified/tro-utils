@@ -141,6 +141,23 @@ $ tro-utils --declaration sample_tro.jsonld performance list
  $ tro-utils --declaration sample_tro.jsonld report --template tro.md.jinja2 -o report.md
 ```
 
+## Upgrading to 0.6.1
+
+Two fixes to `verify-package`, one of which changes a Python return value.
+
+- **Directory entries in a `.zip` are ignored.** `zip -r` and most GUI
+  archivers store an entry for each directory (`data/`). 0.6.0 checked each
+  one as an empty file outside the arrangement, so the archive of a matching
+  directory failed and `verify-package` exited 1.
+- **A file outside the arrangement is listed only as extra.** 0.5.x and 0.6.0
+  also listed it under "Mismatched Files Found", with an expected hash of
+  `None`.
+- **Python API:** for the same reason, `VerificationResult.mismatched_hashes`
+  and the mismatched list returned by `TRO.verify_replication_package()` no
+  longer include files outside the arrangement; they are in
+  `files_missing_in_arrangement` (the first item of the tuple) as before.
+  Every entry in `mismatched_hashes` now has an expected hash.
+
 ## Upgrading to 0.6.0
 
 Declarations are unchanged unless you ask for the new algorithms: without

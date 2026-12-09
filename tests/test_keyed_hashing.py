@@ -347,14 +347,59 @@ class TestVerification:
             "but the key given has key id 'other'"
         )
 
-    def test_extra_files_reported_with_sha256(self, workflow):
+    def test_files_hashed_only_as_needed(self, workflow, monkeypatch):
+        """Only what the arrangement records is hashed; extra files are not read."""
+        tro, ws = workflow
+        (ws / "restricted.csv").write_bytes(b"ssn\n123\n")
+        (ws / "extra.txt").write_bytes(b"x")
+        hashed = []
+        original = Hasher.hash_fileobj
+
+        def spy(self, f):
+            hashes = original(self, f)
+            hashed.append([h.algorithm for h in hashes])
+            return hashes
+
+        monkeypatch.setattr(Hasher, "hash_fileobj", spy)
+        result = self._verify(tro, 0, ws, hmac_key=KEY, key_id=KEY_ID)
+        # code.py (also in the final arrangement, so it has a sha256) and
+        # restricted.csv; extra.txt and result.txt are not in arrangement/0
+        assert hashed == [["sha256", "hmac-sha256"], ["hmac-sha256"]]
+        assert result.files_missing_in_arrangement == ["extra.txt", "result.txt"]
+
+    def test_mismatch_shown_with_unkeyed_hash(self, workflow):
+        """With the key, a mismatch still shows the sha256 anyone can check."""
+        tro, ws = workflow
+        (ws / "code.py").write_bytes(b"print(2)\n")
+        result = self._verify(tro, 1, ws, hmac_key=KEY, key_id=KEY_ID)
+        assert result.mismatched_hashes == [
+            (
+                "code.py",
+                "sha256:" + _sha256(b"print(1)\n"),
+                "sha256:" + _sha256(b"print(2)\n"),
+            )
+        ]
+
+    def test_only_unverifiable_files_and_extras(self, tmp_path, hmac_only):
+        """Without the key nothing needs hashing, which is not an error."""
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "restricted.csv").write_bytes(b"ssn\n123\n")
+        tro = TransparentResearchObject()
+        tro.add_arrangement(ws, comment="before", hasher=hmac_only)
+        (ws / "extra.txt").write_bytes(b"x")
+        result = self._verify(tro, 0, ws)
+        assert [p for p, _ in result.files_unverifiable] == ["restricted.csv"]
+        assert result.files_missing_in_arrangement == ["extra.txt"]
+        assert not result.mismatched_hashes
+
+    def test_extra_files_not_reported_as_mismatched(self, workflow):
         tro, ws = workflow
         (ws / "restricted.csv").write_bytes(b"ssn\n123\n")
         (ws / "extra.txt").write_bytes(b"x")
         result = self._verify(tro, 0, ws, hmac_key=KEY, key_id=KEY_ID)
-        assert ("extra.txt", None, f"sha256:{_sha256(b'x')}") in (
-            result.mismatched_hashes
-        )
+        assert "extra.txt" in result.files_missing_in_arrangement
+        assert not result.mismatched_hashes
 
     def test_empty_key_rejected(self, workflow):
         tro, ws = workflow

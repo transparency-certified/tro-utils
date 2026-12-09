@@ -290,7 +290,8 @@ still verified through its `sha256` hashes. Files with no hash that can be recom
 hashes and no key, an algorithm tro-utils does not implement such as `blake3`, or a symlink) are
 listed as not checked, with the reason, while the rest of the arrangement is still verified. With
 `TRO_HMAC_KEY_FILE` (and `TRO_HMAC_KEY_ID`, if one was recorded) set, the keyed hashes are checked
-too. Files missing from the arrangement are always reported with their `sha256`.
+too. Files in the package but not in the arrangement are listed as extra, by path only, with or
+without the key.
 
 If a file's `sha256` matches but its `hmac-sha256` does not, the content is as recorded and the key
 given is the wrong one: the file passes, and `verify-package` warns about the key. A file with only
