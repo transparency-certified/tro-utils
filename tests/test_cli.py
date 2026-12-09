@@ -360,6 +360,28 @@ class TestVerifyCommands:
         # The Rich library output includes file names when there are mismatches
         assert "data.csv" in result.output or "extra.txt" in result.output
 
+    def test_verify_package_verbose_tables(
+        self, runner, tmp_path, temp_workspace, trs_profile
+    ):
+        """Each file is listed under the table that describes it."""
+        tro_file = tmp_path / "test_tro.jsonld"
+        runner.invoke(
+            cli,
+            ["--declaration", str(tro_file), "--profile", trs_profile]
+            + ["arrangement", "add", str(temp_workspace)],
+        )
+        (temp_workspace / "readme.txt").unlink()
+        (temp_workspace / "extra.txt").write_text("extra file")
+        result = runner.invoke(
+            cli, ["verify-package", str(tro_file), str(temp_workspace), "--verbose"]
+        )
+        output = result.output
+        extra_at = output.index("Extra Files")
+        missing_at = output.index("Missing Files")
+        assert extra_at < output.index("extra.txt") < output.index("Mismatched")
+        assert missing_at < output.index("readme.txt")
+        assert "readme.txt" not in output[:missing_at]
+
 
 class TestVerifyDeclarationForms:
     """verify-* take the declaration as an argument or as --declaration (#15)."""

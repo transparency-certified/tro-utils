@@ -527,9 +527,9 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
         result = tro.check_replication_package(
             arrangement, package, subpath, hmac_key, hmac_key_id
         )
-        missing = result.files_missing_in_arrangement
+        extra = result.files_missing_in_arrangement  # in the package only
         mismatched = result.mismatched_hashes
-        extra = result.files_missing_in_package
+        missing = result.files_missing_in_package  # in the arrangement only
         if result.is_valid:
             click.secho(" ✓", fg="green")
         else:
