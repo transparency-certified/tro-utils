@@ -23,7 +23,7 @@ class VerificationResult:
     """Result of a :meth:`ReplicationPackage.verify` call."""
 
     files_missing_in_arrangement: list[str] = field(default_factory=list)
-    mismatched_hashes: list[tuple[str, str | None, str]] = field(default_factory=list)
+    mismatched_hashes: list[tuple[str, str, str]] = field(default_factory=list)
     files_missing_in_package: list[str] = field(default_factory=list)
     #: ``(path, reason)`` for files none of whose hashes could be recomputed:
     #: keyed hashes checked without the (right) HMAC key, algorithms
@@ -96,7 +96,9 @@ class ReplicationPackage:
         *hmac_key* is given and *key_id* matches their ``trov:hashKeyId``.
         A file with no recomputable hash is listed in
         :attr:`VerificationResult.files_unverifiable` rather than as a
-        mismatch; the others are still checked.  Files not in the arrangement are reported with their sha256.
+        mismatch; the others are still checked.  Files not in the arrangement
+        are listed only in
+        :attr:`VerificationResult.files_missing_in_arrangement`.
 
         Args:
             arrangement: :class:`~tro_utils.models.arrangement.ArtifactArrangement`
@@ -124,8 +126,9 @@ class ReplicationPackage:
             if artifact is not None:
                 expected[location.path] = artifact
 
-        # sha256 is always computed so that files outside the arrangement can
-        # be reported with a hash anyone can check.
+        # sha256 is always computed so that a mismatch can be reported with a
+        # hash anyone can check when the file shares no algorithm with the
+        # arrangement (see _mismatch).
         algorithms = {"sha256": None}
         unverifiable: dict[str, str] = {}
         for path, artifact in expected.items():
@@ -145,9 +148,6 @@ class ReplicationPackage:
             artifact = expected.pop(rel_filename, None)
             if artifact is None:
                 result.files_missing_in_arrangement.append(rel_filename)
-                result.mismatched_hashes.append(
-                    (rel_filename, None, file_hashes[0].to_string())
-                )
             elif rel_filename in unverifiable:
                 result.files_unverifiable.append(
                     (rel_filename, unverifiable[rel_filename])
@@ -306,6 +306,10 @@ class ReplicationPackage:
     ) -> Iterator[tuple[str, list[HashValue]]]:
         with zipfile.ZipFile(zip_path, "r") as zf:
             for fileinfo in zf.infolist():
+                # ``zip -r`` stores an entry for each directory; only files
+                # are part of an arrangement.
+                if fileinfo.is_dir():
+                    continue
                 rel = ReplicationPackage._apply_subpath(fileinfo.filename, subpath)
                 if rel is None:
                     continue

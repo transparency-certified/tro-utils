@@ -82,14 +82,11 @@ class TestReplicationPackageVerification:
             is_valid,
         ) = tro.verify_replication_package("arrangement/0", str(temp_workspace))
 
-        # Should detect the extra file as missing in arrangement
-        # Also appears in mismatched because expected_hash is None
+        # Should detect the extra file as missing in arrangement, and only
+        # there: it has no expected hash to mismatch (#56)
         assert is_valid is False
-        assert len(missing) == 1
-        assert "extra_file.txt" in missing
-        assert len(mismatched) == 1
-        assert mismatched[0][0] == "extra_file.txt"
-        assert mismatched[0][1] is None  # No expected hash
+        assert missing == ["extra_file.txt"]
+        assert mismatched == []
         assert len(extra) == 0
 
     def test_verify_directory_with_missing_file(
@@ -323,14 +320,8 @@ class TestReplicationPackageVerification:
         assert is_valid is False
         assert len(missing) == 1  # new_file.txt
         assert "new_file.txt" in missing
-        assert (
-            len(mismatched) == 2
-        )  # notes.txt (modified) + new_file.txt (not in arrangement)
-        # Find which is which
-        mismatched_files = {m[0]: m for m in mismatched}
-        assert "notes.txt" in mismatched_files
-        assert "new_file.txt" in mismatched_files
-        assert mismatched_files["new_file.txt"][1] is None  # No expected hash
+        # Only the modified file; new_file.txt is not in the arrangement (#56)
+        assert [m[0] for m in mismatched] == ["notes.txt"]
         assert len(extra) == 1  # config.json
         assert "config.json" in extra
 

@@ -341,6 +341,36 @@ class TestVerifyCommands:
         assert runner.invoke(cli, verify + ["-a", "arrangement/1"]).exit_code == 0
         assert runner.invoke(cli, verify + ["-a", "arrangement/0"]).exit_code == 1
 
+    def test_verify_package_zip_with_directory_entries(
+        self, runner, tmp_path, temp_workspace, trs_profile
+    ):
+        """A ``zip -r`` archive of a matching directory passes (#56)."""
+        import zipfile
+
+        (temp_workspace / "sub").mkdir()
+        (temp_workspace / "sub" / "input.csv").write_text("x,y\n")
+        tro_file = tmp_path / "test_tro.jsonld"
+        runner.invoke(
+            cli,
+            ["--declaration", str(tro_file), "--profile", trs_profile]
+            + ["arrangement", "add", str(temp_workspace)],
+        )
+        zip_path = tmp_path / "package.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            for path in sorted(temp_workspace.rglob("*")):
+                arcname = path.relative_to(temp_workspace).as_posix()
+                zf.write(path, arcname + "/" if path.is_dir() else arcname)
+        assert "sub/" in zipfile.ZipFile(zip_path).namelist()
+
+        result = runner.invoke(
+            cli,
+            ["verify-package", str(tro_file), str(zip_path)]
+            + ["-a", "arrangement/0", "--verbose"],
+        )
+        assert result.exit_code == 0, result.output
+        assert "✓" in result.output
+        assert "sub/" not in result.output
+
     def test_verify_package_verbose(
         self, runner, tmp_path, temp_workspace, trs_profile
     ):
@@ -387,13 +417,18 @@ class TestVerifyCommands:
         )
         (temp_workspace / "readme.txt").unlink()
         (temp_workspace / "extra.txt").write_text("extra file")
+        (temp_workspace / "data.csv").write_text("tampered")
         result = runner.invoke(
             cli, ["verify-package", str(tro_file), str(temp_workspace), "--verbose"]
         )
         output = result.output
         extra_at = output.index("Extra Files")
+        mismatched_at = output.index("Mismatched Files")
         missing_at = output.index("Missing Files")
-        assert extra_at < output.index("extra.txt") < output.index("Mismatched")
+        assert extra_at < output.index("extra.txt") < mismatched_at
+        # An extra file has no expected hash, so it is not also a mismatch (#56)
+        assert "extra.txt" not in output[mismatched_at:]
+        assert mismatched_at < output.index("data.csv") < missing_at
         assert missing_at < output.index("readme.txt")
         assert "readme.txt" not in output[:missing_at]
 

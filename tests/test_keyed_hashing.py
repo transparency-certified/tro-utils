@@ -347,14 +347,13 @@ class TestVerification:
             "but the key given has key id 'other'"
         )
 
-    def test_extra_files_reported_with_sha256(self, workflow):
+    def test_extra_files_not_reported_as_mismatched(self, workflow):
         tro, ws = workflow
         (ws / "restricted.csv").write_bytes(b"ssn\n123\n")
         (ws / "extra.txt").write_bytes(b"x")
         result = self._verify(tro, 0, ws, hmac_key=KEY, key_id=KEY_ID)
-        assert ("extra.txt", None, f"sha256:{_sha256(b'x')}") in (
-            result.mismatched_hashes
-        )
+        assert "extra.txt" in result.files_missing_in_arrangement
+        assert not result.mismatched_hashes
 
     def test_empty_key_rejected(self, workflow):
         tro, ws = workflow
