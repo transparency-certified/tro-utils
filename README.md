@@ -10,7 +10,7 @@ This package provides a set of utilities for working with Transparent Research O
 
 It uses the `Click` library to define commands and options. Here's a summary of the main features:
 
-1. **Global Options**: The script defines several global options that can be used with any command, such as `--declaration`, `--profile`, `--gpg-fingerprint`, `--gpg-passphrase`, `--tro-creator`, `--tro-creator-type`, `--tro-name`, and `--tro-description`. These options can be used to specify various parameters for the TRO.
+1. **Global Options**: The script defines several global options that can be used with any command, such as `--declaration`, `--profile`, `--gpg-fingerprint`, `--gpg-passphrase`, `--tro-creator`, `--tro-creator-type`, `--tro-name`, `--tro-description`, and the HMAC key options `--hmac-key-file`, `--hmac-key` and `--hmac-key-id`. These options can be used to specify various parameters for the TRO.
 
 2. **Commands**: The script defines several commands, each with its own set of options and arguments. The commands include:
 
@@ -18,7 +18,7 @@ It uses the `Click` library to define commands and options. Here's a summary of 
 
    - `verify-signature`: Verifies the TRS's GPG signature on the TRO against your keyring. Import the TRS's public key from a source you trust first, or pass the key file the TRS publishes with `--keyring`; `--fingerprint` requires a given signing key. `--trs-keys` checks the key against a list of the TRS's keys with their validity dates, at the time of the TRO's timestamp. `--use-embedded-key` alone only checks that the TRO is self-consistent.
 
-   - `verify-package`: Verifies a replication package (directory or `.zip`) against the hashes stored in an arrangement.
+   - `verify-package`: Verifies a replication package (directory or `.zip`) against the hashes stored in an arrangement. It exits with status 1 when the package does not match (the arrangement given with `-a`, or any arrangement without it), and with status 2 when the HMAC key is all that kept it from matching.
 
    - `arrangement`: Manages arrangements in the TRO. An arrangement is a snapshot of where files sat at one point in time; adding one records a location per file and registers any file the TRO has not seen before in the composition. Subcommands: `add` (scans a directory, or replays a pre-computed snapshot with `--from-snapshot`), `snapshot` (computes a reusable snapshot file from a directory without touching a TRO, so an expensive scan can be done once and shared across runs — see [Arrangement snapshots](https://tro-utils.readthedocs.io/en/latest/usage.html#arrangement-snapshots)) and `list` (lists available arrangements in the TRO).
 
@@ -43,6 +43,8 @@ It uses the `Click` library to define commands and options. Here's a summary of 
 8. **Timestamps are timezone-aware**: `trov:startedAtTime`, `trov:endedAtTime` and `schema:dateCreated` always carry a UTC offset. A value given without one — `--start 2024-03-01T09:22:01`, or an offset-less timestamp in an older declaration — is read as local wall-clock time and stamped with the local offset, preserving the instant rather than relabelling it. Pass an explicit offset when the recording host and the reading host may sit in different zones.
 
 9. **Declarations are reproducible**: artifacts and their locations are ordered by path, not by the order the filesystem happened to report them, so scanning the same tree twice — on two machines, or on two filesystems — yields the same artifact `@id`s and byte-identical output.
+
+10. **Keyed hashes for restricted data**: `arrangement add` and `arrangement snapshot` take `-a/--hash-algorithm`, repeatable, so each arrangement can be hashed with its own set of algorithms (default: `sha256`). With `-a hmac-sha256`, a file's hash depends on a secret key that stays with the organization and is never written to the TRO; `--hmac-key-id` is recorded as `trov:hashKeyId`. The usual pattern hashes every arrangement with `hmac-sha256` and adds `sha256` to the final one, after restricted data is removed, so anyone can verify the published package — see [Keyed hashes](https://tro-utils.readthedocs.io/en/latest/usage.html#keyed-hashes-hmac-sha256).
 
 ## Installation
 
@@ -138,6 +140,49 @@ $ tro-utils --declaration sample_tro.jsonld performance list
  $ curl -LO https://raw.githubusercontent.com/craig-willis/trace-report/main/templates/tro.md.jinja2
  $ tro-utils --declaration sample_tro.jsonld report --template tro.md.jinja2 -o report.md
 ```
+
+## Upgrading to 0.6.0
+
+Declarations are unchanged unless you ask for the new algorithms: without
+`-a`, 0.6.0 writes the same bytes as 0.5.5. What changed is how
+`verify-package` reports, one dependency, and a few Python return values.
+
+- **`verify-package` exits non-zero when the package does not match.** 0.5.x
+  exited 0 whatever it found. It now exits 1 unless the package matches the
+  arrangement given with `--arrangement-id` or, without it, at least one of the
+  arrangements tried, and 2 when the HMAC key (missing, unreadable, or under
+  another key id) is all that kept it from matching. A script that runs it and
+  carries on regardless will now stop on a mismatch; add `|| true` where that
+  is really what you want.
+- **Click 8.0 or later is required** (previously 7.0).
+- **`verify-package --verbose` headings were the wrong way round** in 0.5.x:
+  files present only in the package are now listed under "Extra Files Found",
+  and files present only in the arrangement under "Missing Files Found".
+- **Files that cannot be checked are reported as such.** A file whose hashes
+  cannot be recomputed is listed as "Not checked", with the reason, instead
+  of as a hash mismatch. That includes symlinks, which tro-utils records
+  without a content hash; they still make the arrangement fail.
+- **Python API:**
+  - `ResearchArtifact` holds all of an artifact's hashes in `.hashes`, and its
+    constructor accepts a list. `.hash` still works: it is the unkeyed sha256
+    when there is one, so it is unchanged for TROs hashed with sha256 only.
+  - `TRO.get_arrangement_path_hash_map()` and
+    `ArtifactArrangement.to_path_hash_map()` map a file that has only keyed
+    hashes to `None`.
+  - `TRO.verify_replication_package()` lists a file it could not check as a
+    mismatch whose actual hash is `None`. The new
+    `TRO.check_replication_package()` returns the full result instead,
+    including why each such file was not checked and which files' HMACs point
+    at a wrong key.
+- **Keep TROs with keyed hashes away from 0.5.x.** 0.5.x reads one hash per
+  artifact. Re-saving such a TRO with it drops the other hashes and every
+  `trov:hashKeyId`, and keeps a fingerprint that no longer matches the
+  artifacts. Reading and reporting are unaffected.
+- **`hmac-sha256` and `trov:hashKeyId` are newer than the released
+  specification.** They are permitted by the TRACE Specification as it is
+  being developed (tro-checks' `trace-main` version) but not by the
+  `trace-2026-04-19` release, so a TRO that uses them fails tro-checks when
+  checked against that release.
 
 ## Upgrading to 0.5.0
 
