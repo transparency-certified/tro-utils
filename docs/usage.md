@@ -80,7 +80,7 @@ the default `schema:creator` reference.
 ### Commands
 
 ```
-tro-utils verify-timestamp <declaration>
+tro-utils <global options> verify-timestamp <declaration>
 ```
 Verifies the RFC 3161 timestamp on the TRO against the declaration and `.sig`
 as stored on disk. FreeTSA's certificates ship with tro-utils, so nothing is
@@ -94,7 +94,7 @@ certificate was valid. Checking a timestamp as of its own time needs OpenSSL
 now, so a timestamp whose certificate has expired fails there.
 
 ```
-tro-utils verify-signature <declaration> [--gnupghome DIR | --keyring FILE | --use-embedded-key] [--fingerprint FPR ...] [--trs-keys FILE]
+tro-utils <global options> verify-signature <declaration> [--gnupghome DIR | --keyring FILE | --use-embedded-key] [--fingerprint FPR ...] [--trs-keys FILE]
 ```
 Verifies the TRS's GPG signature against the declaration as stored on disk.
 How a TRS key comes to be trusted (the TRS's website, a registry, a fingerprint
@@ -148,7 +148,7 @@ key compromised only after the timestamp passes with a warning. Without a
 `.tsr`, only a `current` key passes, with a warning.
 
 ```
-tro-utils verify-package <declaration> <package> [-a ARRANGEMENT] [-s SUBPATH] [-v]
+tro-utils <global options> verify-package <declaration> <package> [-a ARRANGEMENT] [-s SUBPATH] [-v]
 ```
 Verifies a replication package (directory or `.zip`) against the hashes stored in an arrangement.
 With `-a`, the command exits with status 1 unless the package matches that arrangement; without it,
@@ -159,10 +159,10 @@ Every hash that can be recomputed is checked; `hmac-sha256` hashes only when the
 (see [Keyed hashes](#keyed-hashes-hmac-sha256)).
 
 ```
-tro-utils arrangement add <directory> [-m COMMENT] [-i IGNORE] [-a ALGORITHM ...]
-tro-utils arrangement add --from-snapshot <snapshot.jsonld> [-m COMMENT]
-tro-utils arrangement snapshot <directory> -o <snapshot.jsonld> [-m COMMENT] [-i IGNORE] [-a ALGORITHM ...]
-tro-utils arrangement list [-v]
+tro-utils <global options> arrangement add <directory> [-m COMMENT] [-i IGNORE] [-a ALGORITHM ...]
+tro-utils <global options> arrangement add --from-snapshot <snapshot.jsonld> [-m COMMENT]
+tro-utils <global options> arrangement snapshot <directory> -o <snapshot.jsonld> [-m COMMENT] [-i IGNORE] [-a ALGORITHM ...]
+tro-utils <global options> arrangement list [-v]
 ```
 Adds a directory snapshot as a new arrangement, lists existing arrangements, or computes a
 reusable arrangement snapshot file without a TRO (see [Arrangement snapshots](#arrangement-snapshots)).
