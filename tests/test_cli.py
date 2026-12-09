@@ -1223,3 +1223,60 @@ def test_cli_version(runner, flag):
     result = runner.invoke(cli, [flag])
     assert result.exit_code == 0
     assert result.output.strip() == f"tro-utils, version {__version__}"
+
+
+@pytest.mark.parametrize(
+    "args, option, command",
+    [
+        (
+            ["verify-package", "--hmac-key-file", "k", "t", "p"],
+            "--hmac-key-file",
+            "verify-package",
+        ),
+        (
+            ["arrangement", "add", "--hmac-key-id=k1", "d"],
+            "--hmac-key-id",
+            "arrangement add",
+        ),
+        (["sign", "--declaration", "t"], "--declaration", "sign"),
+    ],
+)
+def test_global_option_after_command(runner, args, option, command):
+    """A global option given after the command says where it belongs."""
+    result = runner.invoke(cli, args, prog_name="tro-utils")
+    assert result.exit_code == 2
+    assert f"{option} is a global option and goes before the command" in result.output
+    assert f"tro-utils {option} ... {command} ..." in result.output
+
+
+@pytest.mark.parametrize("args", [["sign", "-v"], ["verify-package", "--bogus"]])
+def test_unknown_option_after_command(runner, args):
+    """Options that are not global (or are eager, like -v) get Click's usual error."""
+    result = runner.invoke(cli, args, prog_name="tro-utils")
+    assert result.exit_code == 2
+    # Click's wording differs between versions ("No such option: -v" vs
+    # "No such option '-v'."), so check only that it is Click's error.
+    assert "No such option" in result.output
+    assert args[1] in result.output
+    assert "global option" not in result.output
+
+
+@pytest.mark.parametrize(
+    "args, usage",
+    [
+        (
+            ["verify-package"],
+            "Usage: tro-utils [GLOBAL OPTIONS] verify-package [OPTIONS]",
+        ),
+        (
+            ["arrangement", "add"],
+            "Usage: tro-utils [GLOBAL OPTIONS] arrangement add [OPTIONS]",
+        ),
+        ([], "Usage: tro-utils [OPTIONS] COMMAND"),
+    ],
+)
+def test_usage_shows_global_options(runner, args, usage):
+    """Subcommand usage lines show where the global options go."""
+    result = runner.invoke(cli, args + ["--help"], prog_name="tro-utils")
+    assert result.exit_code == 0
+    assert usage in result.output

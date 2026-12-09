@@ -6,7 +6,16 @@ The `tro-utils` command-line tool is the primary interface for managing TROs.
 
 ### Global options
 
-These options (or equivalent environment variables) apply to every command:
+These options (or equivalent environment variables) apply to every command. They go right after
+`tro-utils`, before the command name, which is why the synopses below start with
+`tro-utils [GLOBAL OPTIONS]`:
+
+```bash
+tro-utils --hmac-key-file org.key verify-package my.jsonld package/   # works
+tro-utils verify-package --hmac-key-file org.key my.jsonld package/   # Error: --hmac-key-file is a global option
+```
+
+Setting the environment variable instead (e.g. `TRO_HMAC_KEY_FILE`) works with any command.
 
 | Option | Env var | Description |
 |---|---|---|
@@ -80,7 +89,7 @@ the default `schema:creator` reference.
 ### Commands
 
 ```
-tro-utils verify-timestamp <declaration>
+tro-utils [GLOBAL OPTIONS] verify-timestamp <declaration>
 ```
 Verifies the RFC 3161 timestamp on the TRO against the declaration and `.sig`
 as stored on disk. FreeTSA's certificates ship with tro-utils, so nothing is
@@ -94,7 +103,7 @@ certificate was valid. Checking a timestamp as of its own time needs OpenSSL
 now, so a timestamp whose certificate has expired fails there.
 
 ```
-tro-utils verify-signature <declaration> [--gnupghome DIR | --keyring FILE | --use-embedded-key] [--fingerprint FPR ...] [--trs-keys FILE]
+tro-utils [GLOBAL OPTIONS] verify-signature <declaration> [--gnupghome DIR | --keyring FILE | --use-embedded-key] [--fingerprint FPR ...] [--trs-keys FILE]
 ```
 Verifies the TRS's GPG signature against the declaration as stored on disk.
 How a TRS key comes to be trusted (the TRS's website, a registry, a fingerprint
@@ -148,7 +157,7 @@ key compromised only after the timestamp passes with a warning. Without a
 `.tsr`, only a `current` key passes, with a warning.
 
 ```
-tro-utils verify-package <declaration> <package> [-a ARRANGEMENT] [-s SUBPATH] [-v]
+tro-utils [GLOBAL OPTIONS] verify-package <declaration> <package> [-a ARRANGEMENT] [-s SUBPATH] [-v]
 ```
 Verifies a replication package (directory or `.zip`) against the hashes stored in an arrangement.
 With `-a`, the command exits with status 1 unless the package matches that arrangement; without it,
@@ -159,10 +168,10 @@ Every hash that can be recomputed is checked; `hmac-sha256` hashes only when the
 (see [Keyed hashes](#keyed-hashes-hmac-sha256)).
 
 ```
-tro-utils arrangement add <directory> [-m COMMENT] [-i IGNORE] [-a ALGORITHM ...]
-tro-utils arrangement add --from-snapshot <snapshot.jsonld> [-m COMMENT]
-tro-utils arrangement snapshot <directory> -o <snapshot.jsonld> [-m COMMENT] [-i IGNORE] [-a ALGORITHM ...]
-tro-utils arrangement list [-v]
+tro-utils [GLOBAL OPTIONS] arrangement add <directory> [-m COMMENT] [-i IGNORE] [-a ALGORITHM ...]
+tro-utils [GLOBAL OPTIONS] arrangement add --from-snapshot <snapshot.jsonld> [-m COMMENT]
+tro-utils [GLOBAL OPTIONS] arrangement snapshot <directory> -o <snapshot.jsonld> [-m COMMENT] [-i IGNORE] [-a ALGORITHM ...]
+tro-utils [GLOBAL OPTIONS] arrangement list [-v]
 ```
 Adds a directory snapshot as a new arrangement, lists existing arrangements, or computes a
 reusable arrangement snapshot file without a TRO (see [Arrangement snapshots](#arrangement-snapshots)).
@@ -170,13 +179,13 @@ reusable arrangement snapshot file without a TRO (see [Arrangement snapshots](#a
 [Keyed hashes](#keyed-hashes-hmac-sha256).
 
 ```
-tro-utils composition info [-v]
+tro-utils [GLOBAL OPTIONS] composition info [-v]
 ```
 Shows artifacts in the current composition with their MIME type and hash.
 
 ```
-tro-utils performance add [-m COMMENT] [-s START] [-e END] [-a ATTRIBUTE] [-A ACCESSED] [-M CONTRIBUTED]
-tro-utils performance list [-v]
+tro-utils [GLOBAL OPTIONS] performance add [-m COMMENT] [-s START] [-e END] [-a ATTRIBUTE] [-A ACCESSED] [-M CONTRIBUTED]
+tro-utils [GLOBAL OPTIONS] performance list [-v]
 ```
 `add` records a `TrustedResearchPerformance` entry in the TRO; `list` lists the recorded
 performances.
@@ -207,14 +216,14 @@ Performance(id=trp/0): Processing run
 ```
 
 ```
-tro-utils sign
+tro-utils [GLOBAL OPTIONS] sign
 ```
 Records the signing key's public half as `trov:publicKey` in the declaration, saves the
 declaration, GPG-signs it into a `.sig` file, and timestamps both into a `.tsr` file.
 This is the only command that needs a GPG key.
 
 ```
-tro-utils report -t TEMPLATE -o OUTPUT
+tro-utils [GLOBAL OPTIONS] report -t TEMPLATE -o OUTPUT
 ```
 Renders a Jinja2 report template with an embedded workflow diagram.
 
@@ -290,7 +299,14 @@ still verified through its `sha256` hashes. Files with no hash that can be recom
 hashes and no key, an algorithm tro-utils does not implement such as `blake3`, or a symlink) are
 listed as not checked, with the reason, while the rest of the arrangement is still verified. With
 `TRO_HMAC_KEY_FILE` (and `TRO_HMAC_KEY_ID`, if one was recorded) set, the keyed hashes are checked
-too. Files in the package but not in the arrangement are listed as extra, by path only, with or
+too:
+
+```bash
+tro-utils --hmac-key-file /secure/tro-hmac.key --hmac-key-id org-key-2026 \
+  verify-package my.jsonld package/
+```
+
+Files in the package but not in the arrangement are listed as extra, by path only, with or
 without the key.
 
 If a file's `sha256` matches but its `hmac-sha256` does not, the content is as recorded and the key
