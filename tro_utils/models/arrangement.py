@@ -7,7 +7,6 @@ stored in the :class:`~tro_utils.models.composition.ArtifactComposition`.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import pathlib
@@ -17,6 +16,8 @@ from typing import Any
 from ._base import TROVModel, natural_id_key
 from .artifact import ResearchArtifact
 from .composition import ArtifactComposition
+from .hash_value import HashValue
+from .hashing import Hasher
 
 
 @dataclass
@@ -65,10 +66,12 @@ class ArtifactArrangement(TROVModel):
         comment: str | None = None,
         ignore_dirs: list[str] | None = None,
         resolve_symlinks: bool = True,
+        hasher: Hasher | None = None,
     ) -> "ArtifactArrangement":
         """Scan *directory* and create an arrangement, updating *composition* in place.
 
-        New files are added to *composition*; existing files (by hash) are reused.
+        New files are added to *composition*; existing files (by hash) are
+        reused, and gain any hash *hasher* computes that they do not have yet.
 
         Args:
             directory: Root directory to scan.
@@ -77,6 +80,8 @@ class ArtifactArrangement(TROVModel):
             comment: Human-readable description of this arrangement snapshot.
             ignore_dirs: Directory names to skip (default: ``[".git"]``).
             resolve_symlinks: Whether to follow symlinks when walking the tree.
+            hasher: Decides which hashes to compute for each file (default:
+                sha256 only).
 
         Returns:
             A new :class:`ArtifactArrangement`.
@@ -103,15 +108,21 @@ class ArtifactArrangement(TROVModel):
                 discovered.append(pathlib.Path(root) / filename)
         discovered.sort(key=lambda p: p.relative_to(directory).as_posix())
 
-        # Collect sha256 for all files in the directory
-        file_hashes: dict[pathlib.Path, str] = {
-            filepath: cls._sha256_for_file(str(filepath), resolve_symlinks)
+        if hasher is None:
+            hasher = Hasher()
+
+        # Hash all files in the directory
+        file_hashes: dict[pathlib.Path, list[HashValue]] = {
+            filepath: cls._hashes_for_file(filepath, hasher, resolve_symlinks)
             for filepath in discovered
         }
 
-        # Add any new artifacts to the composition
-        for filepath, hash_str in file_hashes.items():
-            if composition.get_by_hash(hash_str) is None:
+        # Add any new artifacts to the composition, and new hashes to the
+        # artifacts already there
+        file_artifacts: dict[pathlib.Path, ResearchArtifact] = {}
+        for filepath, hashes in file_hashes.items():
+            artifact = composition.find_matching(hashes)
+            if artifact is None:
                 artifact_id = composition.next_artifact_id()
                 if filepath.is_symlink():
                     mime_type = "inode/symlink"
@@ -120,21 +131,19 @@ class ArtifactArrangement(TROVModel):
                         magic_wrapper.from_file(str(filepath))
                         or "application/octet-stream"
                     )
-                from .hash_value import HashValue
-
-                algorithm, value = hash_str.split(":", 1)
                 artifact = ResearchArtifact(
                     artifact_id=artifact_id,
-                    hash=HashValue(algorithm=algorithm, value=value),
+                    hash=hashes,
                     mime_type=mime_type,
                 )
                 composition.add_artifact(artifact)
+            else:
+                composition.add_hashes(artifact, hashes)
+            file_artifacts[filepath] = artifact
 
         # Build locations
         locations: list[ArtifactLocation] = []
-        for i, (filepath, hash_str) in enumerate(file_hashes.items()):
-            artifact = composition.get_by_hash(hash_str)
-            assert artifact is not None  # guaranteed by the loop above
+        for i, (filepath, artifact) in enumerate(file_artifacts.items()):
             rel_path = filepath.relative_to(directory).as_posix()
             locations.append(
                 ArtifactLocation(
@@ -155,19 +164,27 @@ class ArtifactArrangement(TROVModel):
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _hashes_for_file(
+        filepath: pathlib.Path, hasher: Hasher, resolve_symlinks: bool = True
+    ) -> list[HashValue]:
+        """Return *hasher*'s hashes of *filepath*, or ``none:`` for symlinks/non-files."""
+        if not filepath.is_file() or filepath.is_symlink():
+            return [HashValue(algorithm="none", value="")]
+        return hasher.hash_file(filepath)
+
+    @staticmethod
     def _sha256_for_file(filepath: str, resolve_symlinks: bool = True) -> str:
         """Return ``"sha256:<hex>"`` for *filepath*, or ``"none:"`` for symlinks/non-files."""
-        p = pathlib.Path(filepath)
-        if not p.is_file() or p.is_symlink():
-            return "none:"
-        sha256 = hashlib.sha256()
-        with open(filepath, "rb") as f:
-            for chunk in iter(lambda: f.read(4096), b""):
-                sha256.update(chunk)
-        return f"sha256:{sha256.hexdigest()}"
+        hashes = ArtifactArrangement._hashes_for_file(
+            pathlib.Path(filepath), Hasher(), resolve_symlinks
+        )
+        return hashes[0].to_string()
 
     def to_path_hash_map(self, composition: ArtifactComposition) -> dict[str, str]:
-        """Return a ``{relative_path: "sha256:<hex>"}`` binding.
+        """Return a ``{relative_path: "<algorithm>:<hex>"}`` binding.
+
+        Each path maps to its artifact's main hash (see
+        :attr:`ResearchArtifact.hash`).
 
         Requires the corresponding :class:`ArtifactComposition` to resolve
         artifact IDs to hash strings.
@@ -288,8 +305,8 @@ class ArtifactArrangement(TROVModel):
     ) -> "ArtifactArrangement":
         """Merge snapshot data into *target_composition* and return a new arrangement.
 
-        Artifacts are matched by content hash so duplicates are never inserted.
-        Location IDs are rewritten to fit the new *arrangement_id*.
+        Artifacts are matched by content hash so duplicates are never inserted;
+        a matched artifact gains the snapshot's hashes it lacks.  Location IDs are rewritten to fit the new *arrangement_id*.
 
         Args:
             data: Dict previously produced by :meth:`to_snapshot`.
@@ -315,16 +332,16 @@ class ArtifactArrangement(TROVModel):
         id_remap: dict[str, str] = {}  # snapshot_id to target composition id
         for snap_id in sorted(snap_artifacts, key=natural_id_key):
             artifact = snap_artifacts[snap_id]
-            hash_str = artifact.hash.to_string()
-            existing = target_composition.get_by_hash(hash_str)
+            existing = target_composition.find_matching(artifact.hashes)
             if existing is not None:
+                target_composition.add_hashes(existing, artifact.hashes)
                 id_remap[snap_id] = existing.artifact_id
             else:
                 new_id = target_composition.next_artifact_id()
                 target_composition.add_artifact(
                     ResearchArtifact(
                         artifact_id=new_id,
-                        hash=artifact.hash,
+                        hash=list(artifact.hashes),
                         mime_type=artifact.mime_type,
                     )
                 )

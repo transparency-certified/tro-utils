@@ -6,22 +6,68 @@ composition, including its content hash and MIME type.
 
 from __future__ import annotations
 
-import hashlib
 import pathlib
 from dataclasses import dataclass
 from typing import Any
 
 from ._base import TROVModel
 from .hash_value import HashValue
+from .hashing import Hasher
 
 
-@dataclass
+@dataclass(init=False)
 class ResearchArtifact(TROVModel):
-    """A single research artifact stored in an :class:`ArtifactComposition`."""
+    """A single research artifact stored in an :class:`ArtifactComposition`.
+
+    An artifact carries one hash per algorithm it was hashed with, e.g. an
+    ``hmac-sha256`` and a ``sha256`` when an arrangement asked for both.
+    """
 
     artifact_id: str
-    hash: HashValue
+    hashes: list[HashValue]
     mime_type: str
+
+    def __init__(
+        self,
+        artifact_id: str,
+        hash: HashValue | list[HashValue],
+        mime_type: str,
+    ) -> None:
+        self.artifact_id = artifact_id
+        self.hashes = [hash] if isinstance(hash, HashValue) else list(hash)
+        if not self.hashes:
+            raise ValueError(f"Artifact {artifact_id!r} needs at least one hash")
+        self.mime_type = mime_type
+
+    @property
+    def hash(self) -> HashValue:
+        """The artifact's main hash: its unkeyed sha256 if it has one, else the first."""
+        for h in self.hashes:
+            if h.algorithm == "sha256" and h.key_id is None:
+                return h
+        return self.hashes[0]
+
+    # ------------------------------------------------------------------
+    # Matching
+    # ------------------------------------------------------------------
+
+    def matches(self, hashes: list[HashValue]) -> bool:
+        """Return whether *hashes* describe this artifact's content.
+
+        They do when they share at least one ``(algorithm, key_id)`` with this
+        artifact and agree on every one they share.
+        """
+        own = {h.slot: h.value for h in self.hashes}
+        shared = [h for h in hashes if h.slot in own]
+        return bool(shared) and all(own[h.slot] == h.value for h in shared)
+
+    def add_hashes(self, hashes: list[HashValue]) -> None:
+        """Record those of *hashes* whose ``(algorithm, key_id)`` is new here."""
+        own = {h.slot for h in self.hashes}
+        for h in hashes:
+            if h.slot not in own:
+                self.hashes.append(h)
+                own.add(h.slot)
 
     # ------------------------------------------------------------------
     # Convenience constructors
@@ -29,13 +75,17 @@ class ResearchArtifact(TROVModel):
 
     @classmethod
     def from_file(
-        cls, path: str | pathlib.Path, artifact_id: str
+        cls,
+        path: str | pathlib.Path,
+        artifact_id: str,
+        hasher: Hasher | None = None,
     ) -> "ResearchArtifact":
         """Create a ``ResearchArtifact`` by hashing a file on disk.
 
         Args:
             path: Absolute or relative path to the file.
             artifact_id: The ``@id`` to assign (e.g. ``"composition/1/artifact/3"``).
+            hasher: Decides which hashes to compute (default: sha256 only).
 
         Returns:
             A new :class:`ResearchArtifact`.
@@ -49,12 +99,7 @@ class ResearchArtifact(TROVModel):
         if not p.is_file():
             raise FileNotFoundError(f"Not a regular file: {p}")
 
-        sha256 = hashlib.sha256()
-        with open(p, "rb") as f:
-            for chunk in iter(lambda: f.read(4096), b""):
-                sha256.update(chunk)
-
-        hash_value = HashValue(algorithm="sha256", value=sha256.hexdigest())
+        hashes = (hasher or Hasher()).hash_file(p)
 
         if p.is_symlink():
             mime_type = "inode/symlink"
@@ -62,7 +107,7 @@ class ResearchArtifact(TROVModel):
             magic_wrapper = magic.Magic(mime=True, uncompress=False)
             mime_type = magic_wrapper.from_file(str(p)) or "application/octet-stream"
 
-        return cls(artifact_id=artifact_id, hash=hash_value, mime_type=mime_type)
+        return cls(artifact_id=artifact_id, hash=hashes, mime_type=mime_type)
 
     # ------------------------------------------------------------------
     # JSON-LD serialisation
@@ -72,9 +117,18 @@ class ResearchArtifact(TROVModel):
         return {
             "@id": self.artifact_id,
             "@type": "trov:ResearchArtifact",
-            "trov:hash": self.hash.to_jsonld(),
+            "trov:hash": self._hashes_jsonld(),
             "trov:mimeType": self.mime_type,
         }
+
+    def _hashes_jsonld(self) -> dict[str, Any] | list[dict[str, Any]]:
+        """A single hash as an object, several as a list in a fixed order."""
+        if len(self.hashes) == 1:
+            return self.hashes[0].to_jsonld()
+        return [
+            h.to_jsonld()
+            for h in sorted(self.hashes, key=lambda h: (h.algorithm, h.key_id or ""))
+        ]
 
     @classmethod
     def from_jsonld(cls, data: dict[str, Any]) -> "ResearchArtifact":
@@ -88,14 +142,14 @@ class ResearchArtifact(TROVModel):
         """
         # Support both new trov:hash and legacy trov:sha256
         if "trov:hash" in data:
-            h = HashValue.from_jsonld(data["trov:hash"])
+            hashes = HashValue.all_from_jsonld(data["trov:hash"])
         elif "trov:sha256" in data:
-            h = HashValue(algorithm="sha256", value=data["trov:sha256"])
+            hashes = [HashValue(algorithm="sha256", value=data["trov:sha256"])]
         else:
             raise ValueError(f"Artifact has no recognisable hash field: {data!r}")
 
         return cls(
             artifact_id=data["@id"],
-            hash=h,
+            hash=hashes,
             mime_type=data.get("trov:mimeType", "application/octet-stream"),
         )

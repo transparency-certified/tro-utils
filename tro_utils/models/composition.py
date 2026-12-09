@@ -21,8 +21,9 @@ class CompositionFingerprint(TROVModel):
     def compute(cls, artifacts: list[ResearchArtifact]) -> "CompositionFingerprint":
         """Compute the fingerprint for a list of artifacts.
 
-        The fingerprint is sha256 of the sorted, concatenated artifact hash values,
-        matching the existing ``TRO.calculate_fingerprint`` logic.
+        The fingerprint is sha256 of the sorted, concatenated artifact hash
+        values.  Every hash of every artifact counts, so an artifact hashed
+        with several algorithms contributes several values.
 
         Args:
             artifacts: List of :class:`ResearchArtifact` to fingerprint.
@@ -30,7 +31,7 @@ class CompositionFingerprint(TROVModel):
         Returns:
             A new :class:`CompositionFingerprint`.
         """
-        hash_values = sorted(a.hash.value for a in artifacts)
+        hash_values = sorted(h.value for a in artifacts for h in a.hashes)
         digest = hashlib.sha256("".join(hash_values).encode("utf-8")).hexdigest()
         return cls(hash=HashValue(algorithm="sha256", value=digest))
 
@@ -71,6 +72,17 @@ class ArtifactComposition(TROVModel):
         self.artifacts.append(artifact)
         self._recompute_fingerprint()
 
+    def add_hashes(self, artifact: ResearchArtifact, hashes: list[HashValue]) -> None:
+        """Record new *hashes* on *artifact* and recompute the fingerprint.
+
+        Args:
+            artifact: An artifact of this composition.
+            hashes: Hashes of the artifact's content; those with an
+                ``(algorithm, key_id)`` the artifact already has are ignored.
+        """
+        artifact.add_hashes(hashes)
+        self._recompute_fingerprint()
+
     def _recompute_fingerprint(self) -> None:
         self.fingerprint = CompositionFingerprint.compute(self.artifacts)
 
@@ -85,7 +97,22 @@ class ArtifactComposition(TROVModel):
             hash_str: Hash string in ``"<algorithm>:<value>"`` form.
         """
         for artifact in self.artifacts:
-            if artifact.hash.to_string() == hash_str:
+            if any(h.to_string() == hash_str for h in artifact.hashes):
+                return artifact
+        return None
+
+    def find_matching(self, hashes: list[HashValue]) -> ResearchArtifact | None:
+        """Return the artifact whose content *hashes* describe, or ``None``.
+
+        See :meth:`ResearchArtifact.matches`.  Artifacts that share no
+        ``(algorithm, key_id)`` with *hashes* cannot match, so content hashed
+        with disjoint sets of algorithms ends up as separate artifacts.
+
+        Args:
+            hashes: Hashes of some content.
+        """
+        for artifact in self.artifacts:
+            if artifact.matches(hashes):
                 return artifact
         return None
 

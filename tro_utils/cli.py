@@ -10,9 +10,53 @@ from rich.table import Table
 from . import TRPAttribute, __version__
 from .models.arrangement import ArtifactArrangement
 from .models.composition import ArtifactComposition
+from .models.hashing import DEFAULT_ALGORITHMS, SUPPORTED_ALGORITHMS, Hasher, is_keyed
 from .tro_utils import TRO, normalize_fingerprint
 
 console = Console()
+
+
+def _hmac_key(ctx):
+    """Return the HMAC key given with the global options, or ``None``."""
+    params = ctx.find_root().params
+    key, key_file = params.get("hmac_key"), params.get("hmac_key_file")
+    if key is not None and key_file is not None:
+        raise click.UsageError("--hmac-key and --hmac-key-file are mutually exclusive.")
+    if key_file is not None:
+        return pathlib.Path(key_file).read_bytes()
+    if key is not None:
+        return key.encode("utf-8")
+    return None
+
+
+def _hasher(ctx, algorithms):
+    """Build the Hasher for *algorithms* (default: sha256) and the global key options."""
+    algorithms = tuple(algorithms) or DEFAULT_ALGORITHMS
+    hmac_key = _hmac_key(ctx)
+    if hmac_key is None and any(is_keyed(a) for a in algorithms):
+        raise click.UsageError(
+            "An HMAC key is required to hash with hmac-sha256. Pass it with "
+            "--hmac-key-file, --hmac-key or TRO_HMAC_KEY."
+        )
+    return Hasher(
+        algorithms=algorithms,
+        hmac_key=hmac_key,
+        key_id=ctx.find_root().params.get("hmac_key_id"),
+    )
+
+
+_hash_algorithm_option = click.option(
+    "--hash-algorithm",
+    "-a",
+    "hash_algorithms",
+    type=click.Choice(SUPPORTED_ALGORITHMS),
+    multiple=True,
+    help=(
+        "Algorithm to hash files with. May be repeated to record several "
+        "hashes per file, e.g. -a hmac-sha256 -a sha256. hmac-sha256 needs "
+        "the global --hmac-key-file or --hmac-key. [default: sha256]"
+    ),
+)
 
 
 def _parse_arrangement_ref(value: str) -> tuple[str, str | None]:
@@ -159,6 +203,33 @@ class StringOrPath(click.ParamType):
         "(e.g. ex=http://example.org/).  May be repeated."
     ),
 )
+@click.option(
+    "--hmac-key-file",
+    envvar="TRO_HMAC_KEY_FILE",
+    type=click.Path(exists=True, dir_okay=False),
+    required=False,
+    help=(
+        "File holding the secret key for hmac-sha256 hashes. Its bytes are "
+        "the key as-is, a trailing newline included. Never stored in the TRO."
+    ),
+)
+@click.option(
+    "--hmac-key",
+    envvar="TRO_HMAC_KEY",
+    type=click.STRING,
+    required=False,
+    help=(
+        "Secret key for hmac-sha256 hashes (UTF-8). Prefer --hmac-key-file or "
+        "the environment variable, which stay out of the process list."
+    ),
+)
+@click.option(
+    "--hmac-key-id",
+    envvar="TRO_HMAC_KEY_ID",
+    type=click.STRING,
+    required=False,
+    help="Name of the HMAC key, recorded as trov:hashKeyId on hmac-sha256 hashes",
+)
 def cli(
     declaration,
     profile,
@@ -169,6 +240,9 @@ def cli(
     tro_name,
     tro_description,
     extra_context,
+    hmac_key_file,
+    hmac_key,
+    hmac_key_id,
 ):
     pass
 
@@ -403,6 +477,8 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
     else:
         arrangements = [arrangement_id]
 
+    hmac_key = _hmac_key(ctx)
+    hmac_key_id = ctx.find_root().params.get("hmac_key_id")
     for arrangement in arrangements:
         msg = (
             f"Verifying that arrangement '{arrangement}' matches package contents "
@@ -412,9 +488,16 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
             msg += f"::{subpath}"
         msg += "'"
         click.echo(msg, nl=False)
-        missing, mismatched, extra, success = tro.verify_replication_package(
-            arrangement, package, subpath
-        )
+        try:
+            missing, mismatched, extra, success = tro.verify_replication_package(
+                arrangement, package, subpath, hmac_key, hmac_key_id
+            )
+        except ValueError as e:
+            # Typically an arrangement hashed only with HMAC and no key given;
+            # the other arrangements may still be checkable.
+            click.secho(" ✗", fg="red")
+            click.secho(f"  {e}", fg="yellow", err=True)
+            continue
         if success:
             click.secho(" ✓", fg="green")
         else:
@@ -488,7 +571,8 @@ def info(ctx, verbose):
     for artifact in tro._model.composition.artifacts:
         print(artifact.artifact_id)
         print(f"  - mimeType: {artifact.mime_type}")
-        print(f"  - {artifact.hash}")
+        for h in artifact.hashes:
+            print(f"  - {h}")
         if verbose:
             print("  - Arrangements:")
             for a in artifact_locs.get(artifact.artifact_id, []):
@@ -507,8 +591,11 @@ def info(ctx, verbose):
     required=True,
     help="Output snapshot file (.jsonld)",
 )
+@_hash_algorithm_option
 @click.argument("directory", type=click.Path(exists=True))
-def snapshot(directory, ignore_dir, comment, output):
+@click.pass_context
+def snapshot(ctx, directory, ignore_dir, comment, output, hash_algorithms):
+    hasher = _hasher(ctx, hash_algorithms)
     composition = ArtifactComposition()
     arr = ArtifactArrangement.from_directory(
         directory=directory,
@@ -516,6 +603,7 @@ def snapshot(directory, ignore_dir, comment, output):
         arrangement_id="arrangement/0",
         comment=comment,
         ignore_dirs=list(ignore_dir) or None,
+        hasher=hasher,
     )
     arr.save_snapshot(output, composition)
     click.echo(f"Snapshot saved to {output} ({len(arr.locations)} file(s))")
@@ -532,13 +620,20 @@ def snapshot(directory, ignore_dir, comment, output):
     required=False,
     help="Load arrangement from a pre-computed snapshot file instead of scanning a directory",
 )
+@_hash_algorithm_option
 @click.argument("directory", type=click.Path(exists=True), required=False)
 @click.pass_context
-def add(ctx, directory, ignore_dir, comment, from_snapshot):
+def add(ctx, directory, ignore_dir, comment, from_snapshot, hash_algorithms):
     if from_snapshot is None and directory is None:
         raise click.UsageError("Provide either DIRECTORY or --from-snapshot.")
     if from_snapshot is not None and directory is not None:
         raise click.UsageError("DIRECTORY and --from-snapshot are mutually exclusive.")
+    if from_snapshot is not None and hash_algorithms:
+        raise click.UsageError(
+            "--hash-algorithm cannot be used with --from-snapshot; "
+            "pass it to 'arrangement snapshot' instead."
+        )
+    hasher = _hasher(ctx, hash_algorithms) if directory is not None else None
     ctx = ctx.parent.parent
     declaration = ctx.params.get("declaration")
     gpg_fingerprint = ctx.params.get("gpg_fingerprint")
@@ -563,7 +658,9 @@ def add(ctx, directory, ignore_dir, comment, from_snapshot):
     if from_snapshot:
         tro.add_arrangement_from_snapshot(from_snapshot, comment=comment)
     else:
-        tro.add_arrangement(directory, ignore_dirs=ignore_dir, comment=comment)
+        tro.add_arrangement(
+            directory, ignore_dirs=ignore_dir, comment=comment, hasher=hasher
+        )
     tro.save()
 
 

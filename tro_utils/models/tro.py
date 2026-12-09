@@ -19,6 +19,7 @@ from .agent import ORGANIZATION, Agent
 from .arrangement import ArtifactArrangement
 from .attribute import TROAttribute
 from .composition import ArtifactComposition
+from .hashing import Hasher
 from .performance import (
     ArrangementBinding,
     PerformanceAttribute,
@@ -170,6 +171,7 @@ class TransparentResearchObject(TROVModel):
         comment: str | None = None,
         ignore_dirs: list[str] | None = None,
         resolve_symlinks: bool = True,
+        hasher: Hasher | None = None,
     ) -> ArtifactArrangement:
         """Scan *directory* and add a new arrangement (updating the composition).
 
@@ -178,6 +180,8 @@ class TransparentResearchObject(TROVModel):
             comment: Human-readable label for this arrangement snapshot.
             ignore_dirs: Directory names to exclude (default: ``[".git"]``).
             resolve_symlinks: Whether to follow symlinks.
+            hasher: Decides which hashes to compute for each file (default:
+                sha256 only).
 
         Returns:
             The newly created :class:`ArtifactArrangement`.
@@ -190,6 +194,7 @@ class TransparentResearchObject(TROVModel):
             comment=comment,
             ignore_dirs=ignore_dirs,
             resolve_symlinks=resolve_symlinks,
+            hasher=hasher,
         )
         self.arrangements.append(arrangement)
         return arrangement

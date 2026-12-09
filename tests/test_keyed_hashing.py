@@ -1,0 +1,395 @@
+"""Tests for hashing arrangements with several algorithms, hmac-sha256 among them.
+
+The intended use: every arrangement is hashed with hmac-sha256 so files can be
+compared across arrangements without revealing restricted content, and the
+final, publishable arrangement is additionally hashed with sha256 so anyone can
+verify it.
+"""
+
+import hashlib
+import hmac
+import json
+import zipfile
+
+import pytest
+from click.testing import CliRunner
+
+from tro_utils.cli import cli
+from tro_utils.models import (
+    ArtifactArrangement,
+    ArtifactComposition,
+    CompositionFingerprint,
+    HashValue,
+    ResearchArtifact,
+    TransparentResearchObject,
+)
+from tro_utils.models.hashing import Hasher
+from tro_utils.replication_package import ReplicationPackage
+
+KEY = b"organization secret"
+KEY_ID = "org-key-1"
+
+
+def _hmac(data: bytes, key: bytes = KEY) -> str:
+    return hmac.new(key, data, hashlib.sha256).hexdigest()
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+@pytest.fixture
+def hmac_only():
+    return Hasher(algorithms=("hmac-sha256",), hmac_key=KEY, key_id=KEY_ID)
+
+
+@pytest.fixture
+def hmac_and_sha256():
+    return Hasher(algorithms=("hmac-sha256", "sha256"), hmac_key=KEY, key_id=KEY_ID)
+
+
+@pytest.fixture
+def workflow(tmp_path, hmac_only, hmac_and_sha256):
+    """A TRO whose first arrangement holds restricted data, removed before the last."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "code.py").write_bytes(b"print(1)\n")
+    (ws / "restricted.csv").write_bytes(b"ssn\n123\n")
+    tro = TransparentResearchObject()
+    tro.add_arrangement(ws, comment="before", hasher=hmac_only)
+    (ws / "restricted.csv").unlink()
+    (ws / "result.txt").write_bytes(b"42\n")
+    tro.add_arrangement(ws, comment="final", hasher=hmac_and_sha256)
+    return tro, ws
+
+
+class TestHasher:
+    def test_default_is_sha256(self, tmp_path):
+        f = tmp_path / "f"
+        f.write_bytes(b"abc")
+        assert Hasher().hash_file(f) == [HashValue("sha256", _sha256(b"abc"))]
+
+    def test_hmac_and_sha256_in_one_pass(self, tmp_path, hmac_and_sha256):
+        f = tmp_path / "f"
+        f.write_bytes(b"abc")
+        assert hmac_and_sha256.hash_file(f) == [
+            HashValue("hmac-sha256", _hmac(b"abc"), KEY_ID),
+            HashValue("sha256", _sha256(b"abc")),
+        ]
+
+    def test_key_id_is_optional(self, tmp_path):
+        f = tmp_path / "f"
+        f.write_bytes(b"abc")
+        (h,) = Hasher(algorithms=("hmac-sha256",), hmac_key=KEY).hash_file(f)
+        assert h.key_id is None
+        assert "trov:hashKeyId" not in h.to_jsonld()
+
+    def test_hmac_requires_key(self):
+        with pytest.raises(ValueError, match="HMAC key is required"):
+            Hasher(algorithms=("hmac-sha256",))
+
+    def test_unsupported_algorithm(self):
+        with pytest.raises(ValueError, match="Unsupported"):
+            Hasher(algorithms=("md5",))
+
+    def test_empty_algorithms(self):
+        with pytest.raises(ValueError, match="At least one"):
+            Hasher(algorithms=())
+
+    def test_duplicates_dropped(self):
+        assert Hasher(algorithms=("sha256", "sha256")).algorithms == ("sha256",)
+
+
+class TestMultipleHashes:
+    def test_hash_value_key_id_roundtrip(self):
+        h = HashValue("hmac-sha256", "ab", KEY_ID)
+        assert h.to_jsonld()["trov:hashKeyId"] == KEY_ID
+        assert HashValue.from_jsonld(h.to_jsonld()) == h
+
+    def test_all_from_jsonld(self):
+        data = [
+            {"trov:hashAlgorithm": "hmac-sha256", "trov:hashValue": "aa"},
+            {"trov:hashAlgorithm": "sha256", "trov:hashValue": "bb"},
+        ]
+        assert HashValue.all_from_jsonld(data) == [
+            HashValue("hmac-sha256", "aa"),
+            HashValue("sha256", "bb"),
+        ]
+        assert HashValue.all_from_jsonld(data[1]) == [HashValue("sha256", "bb")]
+
+    def test_artifact_serialises_several_hashes_as_sorted_list(self):
+        a = ResearchArtifact(
+            "composition/1/artifact/0",
+            [HashValue("sha256", "bb"), HashValue("hmac-sha256", "aa", KEY_ID)],
+            "text/plain",
+        )
+        jld = a.to_jsonld()
+        assert [h["trov:hashAlgorithm"] for h in jld["trov:hash"]] == [
+            "hmac-sha256",
+            "sha256",
+        ]
+        restored = ResearchArtifact.from_jsonld(jld)
+        assert set(restored.hashes) == set(a.hashes)
+
+    def test_artifact_main_hash_prefers_unkeyed_sha256(self):
+        a = ResearchArtifact(
+            "x", [HashValue("hmac-sha256", "aa"), HashValue("sha256", "bb")], "t"
+        )
+        assert a.hash == HashValue("sha256", "bb")
+        b = ResearchArtifact("x", [HashValue("hmac-sha256", "aa")], "t")
+        assert b.hash == HashValue("hmac-sha256", "aa")
+
+    def test_artifact_needs_a_hash(self):
+        with pytest.raises(ValueError):
+            ResearchArtifact("x", [], "t")
+
+    def test_matches_requires_agreement_on_shared_algorithms(self):
+        a = ResearchArtifact(
+            "x", [HashValue("hmac-sha256", "aa"), HashValue("sha256", "bb")], "t"
+        )
+        assert a.matches([HashValue("hmac-sha256", "aa")])
+        assert a.matches([HashValue("sha256", "bb"), HashValue("sha512", "cc")])
+        assert not a.matches([HashValue("hmac-sha256", "aa"), HashValue("sha256", "x")])
+        assert not a.matches([HashValue("sha512", "cc")])
+
+    def test_different_key_ids_are_not_compared(self):
+        a = ResearchArtifact("x", [HashValue("hmac-sha256", "aa", "k1")], "t")
+        assert not a.matches([HashValue("hmac-sha256", "aa", "k2")])
+
+    def test_fingerprint_covers_every_hash(self):
+        """Per the TROV spec: all values of all artifacts, sorted and joined."""
+        artifacts = [
+            ResearchArtifact(
+                "a", [HashValue("hmac-sha256", "cc"), HashValue("sha256", "aa")], "t"
+            ),
+            ResearchArtifact("b", [HashValue("hmac-sha256", "bb")], "t"),
+        ]
+        fp = CompositionFingerprint.compute(artifacts)
+        assert fp.hash == HashValue("sha256", _sha256(b"aabbcc"))
+
+
+class TestArrangements:
+    def test_shared_files_gain_sha256_restricted_ones_do_not(self, workflow):
+        tro, _ = workflow
+        by_path = {}
+        for arr in tro.arrangements:
+            for loc in arr.locations:
+                by_path[loc.path] = tro.composition.get_by_id(loc.artifact_id)
+
+        code = by_path["code.py"]
+        assert {h.algorithm for h in code.hashes} == {"hmac-sha256", "sha256"}
+        assert HashValue("hmac-sha256", _hmac(b"print(1)\n"), KEY_ID) in code.hashes
+        # code.py is the same artifact in both arrangements
+        assert len(tro.composition.artifacts) == 3
+
+        restricted = by_path["restricted.csv"]
+        assert restricted.hashes == [
+            HashValue("hmac-sha256", _hmac(b"ssn\n123\n"), KEY_ID)
+        ]
+        assert _sha256(b"ssn\n123\n") not in json.dumps(tro.to_jsonld())
+
+    def test_key_never_stored(self, workflow):
+        tro, _ = workflow
+        assert KEY.decode() not in json.dumps(tro.to_jsonld())
+
+    def test_fingerprint_follows_merged_hashes(self, workflow):
+        tro, _ = workflow
+        expected = CompositionFingerprint.compute(tro.composition.artifacts)
+        assert tro.composition.fingerprint == expected
+        values = [h.value for a in tro.composition.artifacts for h in a.hashes]
+        assert len(values) == 5
+
+    def test_jsonld_roundtrip(self, workflow, tmp_path):
+        tro, _ = workflow
+        tro.save(tmp_path / "tro.jsonld")
+        restored = TransparentResearchObject.load(tmp_path / "tro.jsonld")
+        assert restored.to_jsonld() == tro.to_jsonld()
+
+    def test_disjoint_algorithms_make_separate_artifacts(self, tmp_path, hmac_only):
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "f.txt").write_text("same")
+        comp = ArtifactComposition()
+        ArtifactArrangement.from_directory(ws, comp, "arrangement/0", hasher=hmac_only)
+        ArtifactArrangement.from_directory(ws, comp, "arrangement/1")
+        assert len(comp.artifacts) == 2
+
+    def test_snapshot_merges_extra_hashes(self, tmp_path, hmac_only, hmac_and_sha256):
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "f.txt").write_text("same")
+        snap_comp = ArtifactComposition()
+        snap = ArtifactArrangement.from_directory(
+            ws, snap_comp, "arrangement/0", hasher=hmac_and_sha256
+        )
+        snap.save_snapshot(tmp_path / "snap.jsonld", snap_comp)
+
+        tro = TransparentResearchObject()
+        tro.add_arrangement(ws, hasher=hmac_only)
+        tro.add_arrangement_from_snapshot(tmp_path / "snap.jsonld")
+        (artifact,) = tro.composition.artifacts
+        assert {h.algorithm for h in artifact.hashes} == {"hmac-sha256", "sha256"}
+
+
+class TestVerification:
+    def _verify(self, tro, idx, package, **kwargs):
+        return ReplicationPackage.verify(
+            tro.arrangements[idx], tro.composition, package, **kwargs
+        )
+
+    def test_final_arrangement_verifies_without_key(self, workflow):
+        tro, ws = workflow
+        assert self._verify(tro, 1, ws).is_valid
+
+    def test_final_arrangement_verifies_with_key(self, workflow):
+        tro, ws = workflow
+        assert self._verify(tro, 1, ws, hmac_key=KEY, key_id=KEY_ID).is_valid
+
+    def test_hmac_only_arrangement_needs_key(self, workflow):
+        tro, ws = workflow
+        with pytest.raises(ValueError, match="needs the HMAC key"):
+            self._verify(tro, 0, ws)
+
+    def test_hmac_only_arrangement_with_key(self, workflow):
+        tro, ws = workflow
+        (ws / "restricted.csv").write_bytes(b"ssn\n123\n")
+        (ws / "result.txt").unlink()
+        assert self._verify(tro, 0, ws, hmac_key=KEY, key_id=KEY_ID).is_valid
+
+    def test_wrong_key_is_a_mismatch(self, workflow):
+        tro, ws = workflow
+        result = self._verify(tro, 1, ws, hmac_key=b"wrong", key_id=KEY_ID)
+        assert not result.is_valid
+        assert all(
+            exp.startswith("hmac-sha256:") for _, exp, _ in result.mismatched_hashes
+        )
+
+    def test_tampering_detected(self, workflow):
+        tro, ws = workflow
+        (ws / "code.py").write_bytes(b"print(2)\n")
+        result = self._verify(tro, 1, ws)
+        assert [m[0] for m in result.mismatched_hashes] == ["code.py"]
+
+    def test_zip_package(self, workflow, tmp_path):
+        tro, ws = workflow
+        archive = tmp_path / "pkg.zip"
+        with zipfile.ZipFile(archive, "w") as zf:
+            for f in sorted(ws.iterdir()):
+                zf.write(f, f.name)
+        assert self._verify(tro, 1, archive, hmac_key=KEY, key_id=KEY_ID).is_valid
+
+
+class TestCLI:
+    @pytest.fixture
+    def env(self, tmp_path):
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "code.py").write_bytes(b"print(1)\n")
+        (ws / "restricted.csv").write_bytes(b"ssn\n123\n")
+        key_file = tmp_path / "key"
+        key_file.write_bytes(KEY)
+        decl = tmp_path / "tro.jsonld"
+        base = [
+            "--declaration",
+            str(decl),
+            "--hmac-key-file",
+            str(key_file),
+            "--hmac-key-id",
+            KEY_ID,
+        ]
+        return ws, decl, base
+
+    def _artifacts(self, decl):
+        graph = json.loads(decl.read_text())["@graph"][0]
+        return graph["trov:hasComposition"]["trov:hasArtifact"]
+
+    def test_workflow(self, env):
+        ws, decl, base = env
+        runner = CliRunner()
+        r = runner.invoke(
+            cli, base + ["arrangement", "add", "-a", "hmac-sha256", str(ws)]
+        )
+        assert r.exit_code == 0, r.output
+        (ws / "restricted.csv").unlink()
+        r = runner.invoke(
+            cli,
+            base + ["arrangement", "add", "-a", "hmac-sha256", "-a", "sha256", str(ws)],
+        )
+        assert r.exit_code == 0, r.output
+
+        artifacts = self._artifacts(decl)
+        shapes = sorted(
+            len(a["trov:hash"]) if isinstance(a["trov:hash"], list) else 1
+            for a in artifacts
+        )
+        assert shapes == [1, 2]
+
+        # Without the key: the final arrangement verifies, the first cannot be
+        # checked, and the loop goes on past it.
+        r = runner.invoke(cli, ["--declaration", str(decl), "verify-package", str(ws)])
+        assert "arrangement/0" in r.output and "arrangement/1" in r.output
+        assert "needs the HMAC key" in r.output
+        assert r.output.count("✓") == 1
+
+        r = runner.invoke(
+            cli, base + ["verify-package", str(ws), "-a", "arrangement/1"]
+        )
+        assert "✓" in r.output
+
+    def test_key_from_environment(self, env):
+        ws, decl, _ = env
+        r = CliRunner().invoke(
+            cli,
+            ["--declaration", str(decl), "arrangement", "add", "-a", "hmac-sha256"]
+            + [str(ws)],
+            env={"TRO_HMAC_KEY": KEY.decode()},
+        )
+        assert r.exit_code == 0, r.output
+        values = {a["trov:hash"]["trov:hashValue"] for a in self._artifacts(decl)}
+        assert _hmac(b"print(1)\n") in values
+
+    def test_default_stays_sha256(self, env):
+        ws, decl, base = env
+        r = CliRunner().invoke(cli, base + ["arrangement", "add", str(ws)])
+        assert r.exit_code == 0, r.output
+        for a in self._artifacts(decl):
+            assert a["trov:hash"]["trov:hashAlgorithm"] == "sha256"
+            assert "trov:hashKeyId" not in a["trov:hash"]
+
+    def test_hmac_without_key(self, env):
+        ws, decl, _ = env
+        r = CliRunner().invoke(
+            cli,
+            ["--declaration", str(decl), "arrangement", "add", "-a", "hmac-sha256"]
+            + [str(ws)],
+            env={"TRO_HMAC_KEY": None, "TRO_HMAC_KEY_FILE": None},
+        )
+        assert r.exit_code == 2
+        assert "HMAC key is required" in r.output
+
+    def test_key_and_key_file_exclusive(self, env):
+        ws, _, base = env
+        r = CliRunner().invoke(
+            cli, base + ["--hmac-key", "x", "arrangement", "add", str(ws)]
+        )
+        assert r.exit_code == 2
+        assert "mutually exclusive" in r.output
+
+    def test_algorithm_with_snapshot_rejected(self, env, tmp_path):
+        ws, _, base = env
+        runner = CliRunner()
+        snap = tmp_path / "snap.jsonld"
+        r = runner.invoke(
+            cli,
+            base
+            + ["arrangement", "snapshot", "-a", "hmac-sha256", "-o", str(snap)]
+            + [str(ws)],
+        )
+        assert r.exit_code == 0, r.output
+        assert KEY_ID in snap.read_text()
+        r = runner.invoke(
+            cli,
+            base + ["arrangement", "add", "--from-snapshot", str(snap), "-a", "sha256"],
+        )
+        assert r.exit_code == 2
+        assert "--from-snapshot" in r.output

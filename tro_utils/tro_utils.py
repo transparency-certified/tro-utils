@@ -239,13 +239,19 @@ class TRO:
         return arrangement.to_path_hash_map(self._model.composition)
 
     def add_arrangement(
-        self, directory, ignore_dirs=None, comment=None, resolve_symlinks=True
+        self,
+        directory,
+        ignore_dirs=None,
+        comment=None,
+        resolve_symlinks=True,
+        hasher=None,
     ):
         self._model.add_arrangement(
             directory=directory,
             comment=comment,
             ignore_dirs=ignore_dirs,
             resolve_symlinks=resolve_symlinks,
+            hasher=hasher,
         )
 
     def add_arrangement_from_snapshot(self, filepath, comment=None):
@@ -601,7 +607,9 @@ class TRO:
     # Replication package verification
     # ------------------------------------------------------------------
 
-    def verify_replication_package(self, arrangement_id, package, subpath=None):
+    def verify_replication_package(
+        self, arrangement_id, package, subpath=None, hmac_key=None, key_id=None
+    ):
         from .replication_package import ReplicationPackage
 
         arrangement = next(
@@ -615,7 +623,7 @@ class TRO:
                 f"Available arrangements: {available}"
             )
         result = ReplicationPackage.verify(
-            arrangement, self._model.composition, package, subpath
+            arrangement, self._model.composition, package, subpath, hmac_key, key_id
         )
         return (
             result.files_missing_in_arrangement,

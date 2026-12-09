@@ -18,6 +18,9 @@ These options (or equivalent environment variables) apply to every command:
 | `--tro-creator-type [person\|organization]` | `TRO_CREATOR_TYPE` | Whether `--tro-creator` names a `schema:Person` or a `schema:Organization` (default: `organization`) |
 | `--tro-name TEXT` | | Name field for a new TRO |
 | `--tro-description TEXT` | | Description field for a new TRO |
+| `--hmac-key-file PATH` | `TRO_HMAC_KEY_FILE` | Secret key for `hmac-sha256` hashes, read as raw bytes (a trailing newline is part of the key) |
+| `--hmac-key TEXT` | `TRO_HMAC_KEY` | Secret key for `hmac-sha256` hashes, as UTF-8 text |
+| `--hmac-key-id TEXT` | `TRO_HMAC_KEY_ID` | Name of the HMAC key, recorded as `trov:hashKeyId` |
 
 ### The TRS profile
 
@@ -148,15 +151,19 @@ key compromised only after the timestamp passes with a warning. Without a
 tro-utils verify-package <declaration> <package> [-a ARRANGEMENT] [-s SUBPATH] [-v]
 ```
 Verifies a replication package (directory or `.zip`) against the hashes stored in an arrangement.
+Every hash that can be recomputed is checked; `hmac-sha256` hashes only when the HMAC key is given
+(see [Keyed hashes](#keyed-hashes-hmac-sha256)).
 
 ```
-tro-utils arrangement add <directory> [-m COMMENT] [-i IGNORE]
+tro-utils arrangement add <directory> [-m COMMENT] [-i IGNORE] [-a ALGORITHM ...]
 tro-utils arrangement add --from-snapshot <snapshot.jsonld> [-m COMMENT]
-tro-utils arrangement snapshot <directory> -o <snapshot.jsonld> [-m COMMENT] [-i IGNORE]
+tro-utils arrangement snapshot <directory> -o <snapshot.jsonld> [-m COMMENT] [-i IGNORE] [-a ALGORITHM ...]
 tro-utils arrangement list [-v]
 ```
 Adds a directory snapshot as a new arrangement, lists existing arrangements, or computes a
 reusable arrangement snapshot file without a TRO (see [Arrangement snapshots](#arrangement-snapshots)).
+`-a/--hash-algorithm` picks the algorithms files are hashed with (default: `sha256`); see
+[Keyed hashes](#keyed-hashes-hmac-sha256).
 
 ```
 tro-utils composition info [-v]
@@ -239,6 +246,37 @@ tro-utils --declaration my.jsonld arrangement add \
 
 Artifacts already present in the TRO composition are matched by content hash — no duplicates are
 ever inserted, even if the same file appears in multiple snapshots or live arrangements.
+
+---
+
+## Keyed hashes (`hmac-sha256`)
+
+A plain hash of a small or predictable file (an ID list, a short config) can be reversed by
+guessing its content. When a TRO covers restricted data, hash its arrangements with
+`hmac-sha256` instead: the hash depends on a secret key that stays with the organization and is
+never written to the TRO. Repeat `-a` to record several hashes per file.
+
+The usual pattern hashes every arrangement with `hmac-sha256`, so files can still be compared
+across arrangements, and adds `sha256` to the final arrangement — after restricted data has been
+removed — so that anyone can verify the published package:
+
+```bash
+export TRO_HMAC_KEY_FILE=/secure/tro-hmac.key TRO_HMAC_KEY_ID=org-key-2026
+
+tro-utils --declaration my.jsonld arrangement add -a hmac-sha256 -m "Inputs" workdir/
+# ... run the computation, remove restricted data ...
+tro-utils --declaration my.jsonld arrangement add -a hmac-sha256 -a sha256 -m "Final" workdir/
+```
+
+An artifact gets one `trov:hash` entry per algorithm, and an artifact that appears in several
+arrangements collects the hashes of all of them; files are matched across arrangements by the
+algorithms they share. `--hmac-key-id` is recorded as `trov:hashKeyId` so verifiers know which
+key to ask for. The composition fingerprint covers every hash value.
+
+`verify-package` checks every hash it can recompute. Without the key, the final arrangement is
+still verified through its `sha256` hashes; an arrangement hashed only with `hmac-sha256` is
+reported as needing the key. With `TRO_HMAC_KEY_FILE` (and `TRO_HMAC_KEY_ID`, if one was recorded)
+set, the keyed hashes are checked too.
 
 ---
 
