@@ -1254,7 +1254,10 @@ def test_unknown_option_after_command(runner, args):
     """Options that are not global (or are eager, like -v) get Click's usual error."""
     result = runner.invoke(cli, args, prog_name="tro-utils")
     assert result.exit_code == 2
-    assert f"No such option: {args[1]}" in result.output
+    # Click's wording differs between versions ("No such option: -v" vs
+    # "No such option '-v'."), so check only that it is Click's error.
+    assert "No such option" in result.output
+    assert args[1] in result.output
     assert "global option" not in result.output
 
 
