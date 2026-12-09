@@ -364,8 +364,21 @@ class TestVerification:
         result = self._verify(tro, 0, ws, hmac_key=KEY, key_id=KEY_ID)
         # code.py (also in the final arrangement, so it has a sha256) and
         # restricted.csv; extra.txt and result.txt are not in arrangement/0
-        assert hashed == [["hmac-sha256", "sha256"], ["hmac-sha256"]]
+        assert hashed == [["sha256", "hmac-sha256"], ["hmac-sha256"]]
         assert result.files_missing_in_arrangement == ["extra.txt", "result.txt"]
+
+    def test_mismatch_shown_with_unkeyed_hash(self, workflow):
+        """With the key, a mismatch still shows the sha256 anyone can check."""
+        tro, ws = workflow
+        (ws / "code.py").write_bytes(b"print(2)\n")
+        result = self._verify(tro, 1, ws, hmac_key=KEY, key_id=KEY_ID)
+        assert result.mismatched_hashes == [
+            (
+                "code.py",
+                "sha256:" + _sha256(b"print(1)\n"),
+                "sha256:" + _sha256(b"print(2)\n"),
+            )
+        ]
 
     def test_only_unverifiable_files_and_extras(self, tmp_path, hmac_only):
         """Without the key nothing needs hashing, which is not an error."""

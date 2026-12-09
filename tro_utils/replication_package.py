@@ -131,12 +131,18 @@ class ReplicationPackage:
 
         # Each file is hashed only with the algorithms its artifact can be
         # checked with; files outside the arrangement are not hashed at all.
+        # Unkeyed algorithms come first so that a mismatch is reported with a
+        # hash anyone can check (see _mismatch).
         hashers: dict[str, Hasher] = {}
         unverifiable: dict[str, str] = {}
         for path, artifact in expected.items():
             usable = cls._usable_algorithms(artifact, hmac_key, key_id)
             if usable:
-                hashers[path] = Hasher(tuple(usable), hmac_key=hmac_key, key_id=key_id)
+                hashers[path] = Hasher(
+                    tuple(sorted(usable, key=is_keyed)),
+                    hmac_key=hmac_key,
+                    key_id=key_id,
+                )
             else:
                 unverifiable[path] = cls._unverifiable_reason(
                     artifact, hmac_key, key_id
