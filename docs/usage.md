@@ -282,13 +282,19 @@ Two safeguards keep one file from being recorded as two artifacts:
   different key under the same key id; that is refused too.
 
 `verify-package` checks every hash it can recompute. Without the key, the final arrangement is
-still verified through its `sha256` hashes. Files that have only keyed hashes are listed as not
-checked, with the reason, while the rest of the arrangement is still verified. With
+still verified through its `sha256` hashes. Files with no hash that can be recomputed (only keyed
+hashes and no key, an algorithm tro-utils does not implement such as `blake3`, or a symlink) are
+listed as not checked, with the reason, while the rest of the arrangement is still verified. With
 `TRO_HMAC_KEY_FILE` (and `TRO_HMAC_KEY_ID`, if one was recorded) set, the keyed hashes are checked
 too. Files missing from the arrangement are always reported with their `sha256`.
 
 A key given on the command line takes precedence over one in the environment, and the key is read
-only by commands that need it. An empty key is refused.
+only by commands that need it. An empty key is refused. If the key cannot be read, `verify-package`
+still checks arrangements whose files all have unkeyed hashes, with a warning, and fails only for
+those that need the key.
+
+In the Python API, `get_arrangement_path_hash_map()` maps each path to its `sha256` (comparable with
+`TRO.sha256_for_file()`), or to `None` for files that have only keyed hashes.
 
 ---
 

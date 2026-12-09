@@ -15,6 +15,10 @@ from .hash_value import HashValue
 from .hashing import Hasher, is_keyed
 
 
+def _main_hash_order(h: HashValue) -> tuple:
+    return (is_keyed(h.algorithm), h.algorithm != "sha256", h.algorithm, h.key_id or "")
+
+
 class HashConflictError(ValueError):
     """Two sets of hashes agree on some algorithms and disagree on others.
 
@@ -55,15 +59,13 @@ class ResearchArtifact(TROVModel):
         algorithms; the rest are ordered by name.  The order the hashes were
         added in plays no part, so the choice survives a save and reload.
         """
-        return min(
-            self.hashes,
-            key=lambda h: (
-                is_keyed(h.algorithm),
-                h.algorithm != "sha256",
-                h.algorithm,
-                h.key_id or "",
-            ),
-        )
+        return min(self.hashes, key=_main_hash_order)
+
+    @property
+    def unkeyed_hash(self) -> HashValue | None:
+        """The main hash among the unkeyed ones, or ``None`` if all are keyed."""
+        unkeyed = [h for h in self.hashes if not is_keyed(h.algorithm)]
+        return min(unkeyed, key=_main_hash_order) if unkeyed else None
 
     # ------------------------------------------------------------------
     # Matching
@@ -84,10 +86,8 @@ class ResearchArtifact(TROVModel):
         if disagreeing and len(disagreeing) < len(shared):
             expected, actual = disagreeing[0]
             raise HashConflictError(
-                f"{self.artifact_id}: {expected.algorithm}"
-                + (f" (key id {expected.key_id!r})" if expected.key_id else "")
-                + " differs while the other hashes agree, so it was probably "
-                "computed with a different key"
+                f"{self.artifact_id}: {expected.label} differs while the other "
+                "hashes agree, so it was probably computed with a different key"
             )
         return bool(shared) and not disagreeing
 
@@ -104,8 +104,11 @@ class ResearchArtifact(TROVModel):
             if h.slot in own and own[h.slot].value != h.value
         ]
 
-    def add_hashes(self, hashes: list[HashValue]) -> list[HashValue]:
+    def _merge_hashes(self, hashes: list[HashValue]) -> list[HashValue]:
         """Record those of *hashes* whose ``(algorithm, key_id)`` is new here.
+
+        Called by :meth:`ArtifactComposition.add_hashes`, which also keeps its
+        fingerprint and hash index in step; use that instead.
 
         Returns:
             The hashes that were added.

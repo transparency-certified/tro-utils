@@ -237,7 +237,9 @@ class StringOrPath(click.ParamType):
 @click.option(
     "--hmac-key-file",
     envvar="TRO_HMAC_KEY_FILE",
-    type=click.Path(dir_okay=False),
+    # Not click.Path: that checks the file on every command, while the key
+    # is read only by the commands that need it (see _hmac_key).
+    type=click.STRING,
     required=False,
     help=(
         "File holding the secret key for hmac-sha256 hashes. Its bytes are "
@@ -462,6 +464,61 @@ def verify_signature(
         )
 
 
+def _short_hash(hash_str):
+    """Shorten ``"<algorithm>:<hex>"`` for display, keeping the algorithm whole."""
+    if not hash_str:
+        return "[dim]None[/dim]"
+    algorithm, _, value = hash_str.partition(":")
+    return f"{algorithm}:{value[:12]}..."
+
+
+def _verification_key(ctx, tro):
+    """Return ``key_for(arrangement_id)``, giving the HMAC key to verify with.
+
+    The key is read only for an arrangement with keyed hashes.  If it cannot
+    be read (an unreadable file, or two conflicting sources), that is an
+    error only for an arrangement with files that have nothing but keyed
+    hashes; others are checked through their unkeyed hashes, with a warning.
+    """
+    artifacts = {a.artifact_id: a for a in tro._model.composition.artifacts}
+    state = {}
+
+    def key_for(arrangement_id):
+        arrangement = next(
+            (a for a in tro._model.arrangements if a.arrangement_id == arrangement_id),
+            None,
+        )
+        if arrangement is None:
+            return None  # check_replication_package() reports it
+        hashes = [
+            artifacts[loc.artifact_id].hashes
+            for loc in arrangement.locations
+            if loc.artifact_id in artifacts
+        ]
+        if not any(is_keyed(h.algorithm) for hs in hashes for h in hs):
+            return None
+        if not state:
+            try:
+                state["key"] = _hmac_key(ctx)
+            except click.ClickException as e:
+                state["error"] = e
+        if "error" not in state:
+            return state["key"]
+        if any(all(is_keyed(h.algorithm) for h in hs) for hs in hashes):
+            raise state["error"]
+        if not state.get("warned"):
+            click.secho(
+                f"Warning: ignoring the HMAC key ({state['error'].format_message()}); "
+                "checking unkeyed hashes only.",
+                fg="yellow",
+                err=True,
+            )
+            state["warned"] = True
+        return None
+
+    return key_for
+
+
 @cli.command(help="Verify the integrity of the TRO")
 @click.argument("declaration", type=click.Path(exists=True), required=False)
 # Optional only so that DECLARATION can be left out; the command checks it.
@@ -508,12 +565,7 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
     else:
         arrangements = [arrangement_id]
 
-    keyed = any(
-        is_keyed(h.algorithm)
-        for artifact in tro._model.composition.artifacts
-        for h in artifact.hashes
-    )
-    hmac_key = _hmac_key(ctx) if keyed else None
+    key_for = _verification_key(ctx, tro)
     hmac_key_id = ctx.find_root().params.get("hmac_key_id")
     for arrangement in arrangements:
         msg = (
@@ -525,7 +577,7 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
         msg += "'"
         click.echo(msg, nl=False)
         result = tro.check_replication_package(
-            arrangement, package, subpath, hmac_key, hmac_key_id
+            arrangement, package, subpath, key_for(arrangement), hmac_key_id
         )
         extra = result.files_missing_in_arrangement  # in the package only
         mismatched = result.mismatched_hashes
@@ -556,13 +608,9 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
             table.add_column("Expected Hash", style="green")
             table.add_column("Actual Hash", style="red")
             for filepath, expected_hash, actual_hash in mismatched:
-                expected_display = (
-                    expected_hash[:16] + "..." if expected_hash else "[dim]None[/dim]"
+                table.add_row(
+                    filepath, _short_hash(expected_hash), _short_hash(actual_hash)
                 )
-                actual_display = (
-                    actual_hash[:16] + "..." if actual_hash else "[dim]None[/dim]"
-                )
-                table.add_row(filepath, expected_display, actual_display)
             console.print(table)
             console.print()
 

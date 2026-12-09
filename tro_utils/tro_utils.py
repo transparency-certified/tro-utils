@@ -225,7 +225,7 @@ class TRO:
             performances.append(data)
         return performances
 
-    def get_arrangement_path_hash_map(self, arrangement_id):
+    def _find_arrangement(self, arrangement_id):
         arrangement = next(
             (a for a in self._model.arrangements if a.arrangement_id == arrangement_id),
             None,
@@ -236,7 +236,17 @@ class TRO:
                 f"Arrangement '{arrangement_id}' not found. "
                 f"Available arrangements: {available}"
             )
-        return arrangement.to_path_hash_map(self._model.composition)
+        return arrangement
+
+    def get_arrangement_path_hash_map(self, arrangement_id):
+        """Return ``{path: "sha256:<hex>"}`` for an arrangement.
+
+        See :meth:`~tro_utils.models.arrangement.ArtifactArrangement.to_path_hash_map`;
+        paths whose files have only keyed hashes map to ``None``.
+        """
+        return self._find_arrangement(arrangement_id).to_path_hash_map(
+            self._model.composition
+        )
 
     def add_arrangement(
         self,
@@ -610,12 +620,32 @@ class TRO:
     def verify_replication_package(
         self, arrangement_id, package, subpath=None, hmac_key=None, key_id=None
     ):
+        """Verify *package* against an arrangement.
+
+        Returns:
+            ``(files_missing_in_arrangement, mismatched_hashes,
+            files_missing_in_package, is_valid)``.  A file that could not be
+            checked (see :meth:`check_replication_package`) is listed in
+            ``mismatched_hashes`` with its expected hash and an actual hash of
+            ``None``, so ``is_valid`` is false only when some list is not empty.
+        """
         result = self.check_replication_package(
             arrangement_id, package, subpath, hmac_key, key_id
         )
+        mismatched = list(result.mismatched_hashes)
+        if result.files_unverifiable:
+            artifacts = {
+                loc.path: loc.artifact_id
+                for loc in self._find_arrangement(arrangement_id).locations
+            }
+            composition = self._model.composition
+            for path, _reason in result.files_unverifiable:
+                artifact = composition.get_by_id(artifacts[path])
+                mismatched.append((path, artifact.hash.to_string(), None))
+            mismatched.sort(key=lambda m: m[0])
         return (
             result.files_missing_in_arrangement,
-            result.mismatched_hashes,
+            mismatched,
             result.files_missing_in_package,
             result.is_valid,
         )
@@ -631,18 +661,13 @@ class TRO:
         """
         from .replication_package import ReplicationPackage
 
-        arrangement = next(
-            (a for a in self._model.arrangements if a.arrangement_id == arrangement_id),
-            None,
-        )
-        if arrangement is None:
-            available = [a.arrangement_id for a in self._model.arrangements]
-            raise ValueError(
-                f"Arrangement '{arrangement_id}' not found. "
-                f"Available arrangements: {available}"
-            )
         return ReplicationPackage.verify(
-            arrangement, self._model.composition, package, subpath, hmac_key, key_id
+            self._find_arrangement(arrangement_id),
+            self._model.composition,
+            package,
+            subpath,
+            hmac_key,
+            key_id,
         )
 
     # ------------------------------------------------------------------

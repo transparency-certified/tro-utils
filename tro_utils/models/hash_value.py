@@ -12,6 +12,11 @@ from typing import Any
 from ._base import TROVModel
 
 
+def describe_slot(algorithm: str, key_id: str | None) -> str:
+    """Name an ``(algorithm, key_id)`` pair for messages, e.g. ``hmac-sha256 (key id 'k')``."""
+    return f"{algorithm} (key id {key_id!r})" if key_id else algorithm
+
+
 @dataclass(frozen=True)
 class HashValue(TROVModel):
     """Immutable (algorithm, hex-value) pair.
@@ -28,6 +33,11 @@ class HashValue(TROVModel):
     def slot(self) -> tuple[str, str | None]:
         """The ``(algorithm, key_id)`` pair two hashes must share to be compared."""
         return (self.algorithm, self.key_id)
+
+    @property
+    def label(self) -> str:
+        """The algorithm, with its key id if any; see :func:`describe_slot`."""
+        return describe_slot(self.algorithm, self.key_id)
 
     # ------------------------------------------------------------------
     # Convenience constructors

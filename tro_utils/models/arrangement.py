@@ -125,13 +125,19 @@ class ArtifactArrangement(TROVModel):
             for filepath in discovered
         }
 
-        # Add any new artifacts to the composition, and new hashes to the
-        # artifacts already there
+        # Match every file before changing the composition, so that a file
+        # that cannot be added (HashConflictError) leaves it untouched.
         file_artifacts: dict[pathlib.Path, ResearchArtifact] = {}
+        new_artifacts: dict[frozenset[HashValue], ResearchArtifact] = {}
+        new_hashes: list[tuple[ResearchArtifact, list[HashValue]]] = []
         for filepath, hashes in file_hashes.items():
             artifact = composition.find_matching(hashes)
-            if artifact is None:
-                artifact_id = composition.next_artifact_id()
+            if artifact is not None:
+                new_hashes.append((artifact, hashes))
+            elif frozenset(hashes) in new_artifacts:
+                # Same content as a file found earlier in this scan
+                artifact = new_artifacts[frozenset(hashes)]
+            else:
                 if filepath.is_symlink():
                     mime_type = "inode/symlink"
                 else:
@@ -140,14 +146,13 @@ class ArtifactArrangement(TROVModel):
                         or "application/octet-stream"
                     )
                 artifact = ResearchArtifact(
-                    artifact_id=artifact_id,
+                    artifact_id=composition.next_artifact_id(len(new_artifacts)),
                     hash=hashes,
                     mime_type=mime_type,
                 )
-                composition.add_artifact(artifact)
-            else:
-                composition.add_hashes(artifact, hashes)
+                new_artifacts[frozenset(hashes)] = artifact
             file_artifacts[filepath] = artifact
+        composition.update(list(new_artifacts.values()), new_hashes)
 
         # Build locations
         locations: list[ArtifactLocation] = []
@@ -188,11 +193,16 @@ class ArtifactArrangement(TROVModel):
         )
         return hashes[0].to_string()
 
-    def to_path_hash_map(self, composition: ArtifactComposition) -> dict[str, str]:
+    def to_path_hash_map(
+        self, composition: ArtifactComposition
+    ) -> dict[str, str | None]:
         """Return a ``{relative_path: "<algorithm>:<hex>"}`` binding.
 
-        Each path maps to its artifact's main hash (see
-        :attr:`ResearchArtifact.hash`).
+        Each path maps to its artifact's main unkeyed hash (see
+        :attr:`ResearchArtifact.unkeyed_hash`), normally its sha256, so the
+        values compare with :meth:`TRO.sha256_for_file`.  A path whose
+        artifact has only keyed hashes maps to ``None``: those cannot be
+        recomputed without the key.
 
         Requires the corresponding :class:`ArtifactComposition` to resolve
         artifact IDs to hash strings.
@@ -203,11 +213,12 @@ class ArtifactArrangement(TROVModel):
         Returns:
             Dict mapping relative file path to hash string.
         """
-        result: dict[str, str] = {}
+        result: dict[str, str | None] = {}
         for location in self.locations:
             artifact = composition.get_by_id(location.artifact_id)
             if artifact is not None:
-                result[location.path] = artifact.hash.to_string()
+                h = artifact.unkeyed_hash
+                result[location.path] = h.to_string() if h is not None else None
         return result
 
     # ------------------------------------------------------------------
@@ -347,23 +358,29 @@ class ArtifactArrangement(TROVModel):
         # Merge each snapshot artifact into the target composition, tracking
         # IDs.  Iterate in a fixed order: this decides the @id each artifact
         # gets in the target composition.
+        # Everything is matched before the composition changes, as in
+        # from_directory().
         id_remap: dict[str, str] = {}  # snapshot_id to target composition id
+        new_artifacts: dict[frozenset[HashValue], ResearchArtifact] = {}
+        new_hashes: list[tuple[ResearchArtifact, list[HashValue]]] = []
         for snap_id in sorted(snap_artifacts, key=natural_id_key):
             artifact = snap_artifacts[snap_id]
             existing = target_composition.find_matching(artifact.hashes)
             if existing is not None:
-                target_composition.add_hashes(existing, artifact.hashes)
-                id_remap[snap_id] = existing.artifact_id
+                new_hashes.append((existing, artifact.hashes))
             else:
-                new_id = target_composition.next_artifact_id()
-                target_composition.add_artifact(
-                    ResearchArtifact(
-                        artifact_id=new_id,
+                key = frozenset(artifact.hashes)
+                existing = new_artifacts.get(key)
+                if existing is None:
+                    existing = new_artifacts[key] = ResearchArtifact(
+                        artifact_id=target_composition.next_artifact_id(
+                            len(new_artifacts)
+                        ),
                         hash=list(artifact.hashes),
                         mime_type=artifact.mime_type,
                     )
-                )
-                id_remap[snap_id] = new_id
+            id_remap[snap_id] = existing.artifact_id
+        target_composition.update(list(new_artifacts.values()), new_hashes)
 
         # Rebuild locations with remapped artifact IDs, in path order so the
         # new location @ids do not depend on the snapshot's internal ordering.

@@ -25,8 +25,9 @@ class VerificationResult:
     files_missing_in_arrangement: list[str] = field(default_factory=list)
     mismatched_hashes: list[tuple[str, str | None, str]] = field(default_factory=list)
     files_missing_in_package: list[str] = field(default_factory=list)
-    #: ``(path, reason)`` for files whose hashes could not be recomputed,
-    #: typically keyed hashes checked without the HMAC key.
+    #: ``(path, reason)`` for files none of whose hashes could be recomputed:
+    #: keyed hashes checked without the (right) HMAC key, algorithms
+    #: tro-utils does not implement, or symlinks recorded without a hash.
     files_unverifiable: list[tuple[str, str]] = field(default_factory=list)
 
     @property
@@ -77,8 +78,8 @@ class ReplicationPackage:
         recomputed: the unkeyed ones always, the ``hmac-sha256`` ones when
         *hmac_key* is given and *key_id* matches their ``trov:hashKeyId``.
         A file with no recomputable hash is listed in
-        :attr:`VerificationResult.files_unverifiable`; the others are still
-        checked.  Files not in the arrangement are reported with their sha256.
+        :attr:`VerificationResult.files_unverifiable` rather than as a
+        mismatch; the others are still checked.  Files not in the arrangement are reported with their sha256.
 
         Args:
             arrangement: :class:`~tro_utils.models.arrangement.ArtifactArrangement`
@@ -114,8 +115,10 @@ class ReplicationPackage:
             usable = cls._usable_algorithms(artifact, hmac_key, key_id)
             if usable:
                 algorithms.update(dict.fromkeys(usable))
-            elif any(is_keyed(h.algorithm) for h in artifact.hashes):
-                unverifiable[path] = cls._missing_key_reason(artifact, hmac_key, key_id)
+            else:
+                unverifiable[path] = cls._unverifiable_reason(
+                    artifact, hmac_key, key_id
+                )
         hasher = Hasher(tuple(algorithms), hmac_key=hmac_key, key_id=key_id)
         result = VerificationResult()
 
@@ -164,19 +167,19 @@ class ReplicationPackage:
         ]
 
     @staticmethod
-    def _missing_key_reason(
+    def _unverifiable_reason(
         artifact: ResearchArtifact, hmac_key: bytes | None, key_id: str | None
     ) -> str:
-        """Explain why *artifact*'s keyed hashes cannot be recomputed."""
-        recorded = sorted(
-            {h.key_id for h in artifact.hashes if is_keyed(h.algorithm)},
-            key=lambda k: k or "",
-        )
-        names = ", ".join(repr(k) if k else "no key id" for k in recorded)
+        """Explain why none of *artifact*'s hashes can be recomputed."""
+        if all(h.algorithm == "none" for h in artifact.hashes):
+            return "recorded without a content hash (a symlink or other non-file)"
+        names = ", ".join(sorted(h.label for h in artifact.hashes))
+        if not any(is_keyed(h.algorithm) for h in artifact.hashes):
+            return f"hashed only with {names}, which tro-utils cannot compute"
         if hmac_key is None:
-            return f"only keyed hashes; needs the HMAC key ({names})"
-        given = repr(key_id) if key_id else "no key id"
-        return f"keyed with {names}, but the key given has {given}"
+            return f"hashed only with {names}; needs the HMAC key"
+        given = f"key id {key_id!r}" if key_id else "no key id"
+        return f"hashed only with {names}, but the key given has {given}"
 
     @staticmethod
     def _mismatch(

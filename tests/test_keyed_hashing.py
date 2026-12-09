@@ -18,6 +18,7 @@ from tro_utils.cli import cli
 from tro_utils.models import (
     ArtifactArrangement,
     ArtifactComposition,
+    ArtifactLocation,
     CompositionFingerprint,
     HashValue,
     ResearchArtifact,
@@ -327,7 +328,9 @@ class TestVerification:
         result = self._verify(tro, 0, ws)
         assert not result.is_valid
         assert [p for p, _ in result.files_unverifiable] == ["restricted.csv"]
-        assert "needs the HMAC key ('org-key-1')" in result.files_unverifiable[0][1]
+        assert result.files_unverifiable[0][1] == (
+            "hashed only with hmac-sha256 (key id 'org-key-1'); needs the HMAC key"
+        )
         # code.py gained a sha256 in arrangement/1, so it is still checked
         assert not result.mismatched_hashes
         (ws / "code.py").write_bytes(b"print(2)\n")
@@ -339,7 +342,10 @@ class TestVerification:
         (ws / "restricted.csv").write_bytes(b"ssn\n123\n")
         result = self._verify(tro, 0, ws, hmac_key=KEY, key_id="other")
         (reason,) = [r for p, r in result.files_unverifiable]
-        assert reason == "keyed with 'org-key-1', but the key given has 'other'"
+        assert reason == (
+            "hashed only with hmac-sha256 (key id 'org-key-1'), "
+            "but the key given has key id 'other'"
+        )
 
     def test_extra_files_reported_with_sha256(self, workflow):
         tro, ws = workflow
@@ -444,7 +450,7 @@ class TestCLI:
             + ["-a", "arrangement/0"],
         )
         assert "Not checked: restricted.csv" in r.output
-        assert "needs the HMAC key ('org-key-1')" in r.output
+        assert "(key id 'org-key-1'); needs the HMAC key" in r.output
         (ws / "restricted.csv").unlink()
 
         r = runner.invoke(
@@ -553,6 +559,36 @@ class TestCLI:
         assert "Error: " in r.output and "hashed only with sha256" in r.output
         assert decl.read_bytes() == before
 
+    def test_broken_key_only_matters_where_needed(self, env, tmp_path):
+        ws, decl, base = env
+        runner = CliRunner()
+        runner.invoke(cli, base + ["arrangement", "add", "-a", "hmac-sha256", str(ws)])
+        (ws / "restricted.csv").unlink()
+        runner.invoke(
+            cli,
+            base + ["arrangement", "add", "-a", "hmac-sha256", "-a", "sha256", str(ws)],
+        )
+        broken = {"TRO_HMAC_KEY_FILE": str(tmp_path)}  # a directory
+        verify = ["--declaration", str(decl), "verify-package", str(ws), "-a"]
+        r = runner.invoke(cli, verify + ["arrangement/1"], env=broken)
+        assert r.exit_code == 0, r.output
+        assert "✓" in r.output
+        assert "ignoring the HMAC key" in r.output
+        r = runner.invoke(cli, verify + ["arrangement/0"], env=broken)
+        assert r.exit_code == 2
+        assert "Cannot read HMAC key file" in r.output
+
+    def test_key_file_variable_checked_lazily(self, env, tmp_path):
+        ws, decl, base = env
+        runner = CliRunner()
+        runner.invoke(cli, base + ["arrangement", "add", str(ws)])
+        r = runner.invoke(
+            cli,
+            ["--declaration", str(decl), "composition", "info"],
+            env={"TRO_HMAC_KEY_FILE": str(tmp_path)},
+        )
+        assert r.exit_code == 0, r.output
+
     def test_unknown_arrangement_still_fails(self, env):
         ws, decl, base = env
         runner = CliRunner()
@@ -580,3 +616,150 @@ class TestCLI:
         )
         assert r.exit_code == 2
         assert "--from-snapshot" in r.output
+
+
+class TestReviewRegressions:
+    """Second review round."""
+
+    def test_failed_add_leaves_composition_untouched(self, tmp_path, hmac_and_sha256):
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "b.txt").write_text("existing")
+        comp = ArtifactComposition()
+        ArtifactArrangement.from_directory(
+            ws, comp, "arrangement/0", hasher=hmac_and_sha256
+        )
+        before = (comp.to_jsonld(), comp.fingerprint)
+        # a.txt is new and sorts first; b.txt then conflicts under another key
+        (ws / "a.txt").write_text("new")
+        wrong = Hasher(
+            algorithms=("hmac-sha256", "sha256"), hmac_key=b"other", key_id=KEY_ID
+        )
+        with pytest.raises(HashConflictError):
+            ArtifactArrangement.from_directory(ws, comp, "arrangement/1", hasher=wrong)
+        assert (comp.to_jsonld(), comp.fingerprint) == before
+        assert comp.find_matching([HashValue("sha256", _sha256(b"new"))]) is None
+
+    def test_identical_files_in_one_scan_share_an_artifact(self, tmp_path):
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "a.txt").write_text("same")
+        (ws / "b.txt").write_text("same")
+        (ws / "c.txt").write_text("other")
+        comp = ArtifactComposition()
+        arr = ArtifactArrangement.from_directory(ws, comp, "arrangement/0")
+        assert [a.artifact_id for a in comp.artifacts] == [
+            "composition/1/artifact/0",
+            "composition/1/artifact/1",
+        ]
+        assert [loc.artifact_id for loc in arr.locations] == [
+            "composition/1/artifact/0",
+            "composition/1/artifact/0",
+            "composition/1/artifact/1",
+        ]
+
+    def test_fingerprint_computed_once_per_arrangement(
+        self, tmp_path, hmac_only, hmac_and_sha256, monkeypatch
+    ):
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        for i in range(5):
+            (ws / f"{i}.txt").write_text(str(i))
+        comp = ArtifactComposition()
+        calls = []
+        real = CompositionFingerprint.compute.__func__
+        monkeypatch.setattr(
+            CompositionFingerprint,
+            "compute",
+            classmethod(lambda cls, a: calls.append(1) or real(cls, a)),
+        )
+        ArtifactArrangement.from_directory(ws, comp, "arrangement/0", hasher=hmac_only)
+        ArtifactArrangement.from_directory(
+            ws, comp, "arrangement/1", hasher=hmac_and_sha256
+        )
+        assert len(calls) == 2
+
+    def test_index_follows_composition_changes(self):
+        comp = ArtifactComposition.from_jsonld(
+            {
+                "@id": "composition/1",
+                "trov:hasArtifact": [
+                    {
+                        "@id": "composition/1/artifact/0",
+                        "trov:hash": {
+                            "trov:hashAlgorithm": "hmac-sha256",
+                            "trov:hashValue": "aa",
+                        },
+                    }
+                ],
+            }
+        )
+        (artifact,) = comp.artifacts
+        assert comp.find_matching([HashValue("hmac-sha256", "aa")]) is artifact
+        comp.add_hashes(artifact, [HashValue("sha256", "bb")])
+        assert comp.find_matching([HashValue("sha256", "bb")]) is artifact
+
+    def test_path_hash_map_pairs_with_sha256_for_file(self, workflow):
+        from tro_utils.tro_utils import TRO
+
+        tro, ws = workflow
+        first = tro.arrangements[0].to_path_hash_map(tro.composition)
+        assert first["restricted.csv"] is None
+        assert first["code.py"] == TRO.sha256_for_file(str(ws / "code.py"))
+
+    @pytest.mark.parametrize(
+        "hashes, reason",
+        [
+            (
+                [HashValue("blake3", "aa")],
+                "hashed only with blake3, which tro-utils cannot compute",
+            ),
+            (
+                [HashValue("none", "")],
+                "recorded without a content hash (a symlink or other non-file)",
+            ),
+        ],
+    )
+    def test_uncomputable_hashes_not_checked(self, tmp_path, hashes, reason):
+        (tmp_path / "f").write_text("x")
+        comp = ArtifactComposition()
+        comp.add_artifact(ResearchArtifact("composition/1/artifact/0", hashes, "t"))
+        arr = ArtifactArrangement(
+            "arrangement/0",
+            locations=[
+                ArtifactLocation(
+                    "arrangement/0/location/0", "composition/1/artifact/0", "f"
+                )
+            ],
+        )
+        result = ReplicationPackage.verify(arr, comp, tmp_path)
+        assert result.files_unverifiable == [("f", reason)]
+        assert not result.mismatched_hashes
+
+    def test_tuple_api_explains_failure(self, workflow, tmp_path):
+        from tro_utils.tro_utils import TRO
+
+        tro, ws = workflow
+        (ws / "restricted.csv").write_bytes(b"ssn\n123\n")
+        (ws / "result.txt").unlink()
+        tro.save(tmp_path / "t.jsonld")
+        facade = TRO(filepath=str(tmp_path / "t.jsonld"))
+        missing, mismatched, extra, valid = facade.verify_replication_package(
+            "arrangement/0", str(ws)
+        )
+        assert not valid
+        assert mismatched == [
+            (
+                "restricted.csv",
+                "hmac-sha256:" + _hmac(b"ssn\n123\n"),
+                None,
+            )
+        ]
+
+    def test_short_hash_keeps_digits(self):
+        from tro_utils.cli import _short_hash
+
+        assert _short_hash("hmac-sha256:0123456789abcdef") == (
+            "hmac-sha256:0123456789ab..."
+        )
+        assert _short_hash(None) == "[dim]None[/dim]"

@@ -8,12 +8,7 @@ from typing import Any
 
 from ._base import TROVModel, natural_id_key
 from .artifact import ResearchArtifact
-from .hash_value import HashValue
-
-
-def _slot_name(slot: tuple[str, str | None]) -> str:
-    algorithm, key_id = slot
-    return f"{algorithm} (key id {key_id!r})" if key_id else algorithm
+from .hash_value import HashValue, describe_slot
 
 
 @dataclass(frozen=True)
@@ -64,12 +59,14 @@ class ArtifactComposition(TROVModel):
     artifacts: list[ResearchArtifact] = field(default_factory=list)
     fingerprint: CompositionFingerprint | None = None
     # (slot, value) -> first artifact with that hash; see _hash_index()
-    _index: dict = field(default_factory=dict, init=False, repr=False, compare=False)
-    _indexed: int = field(default=0, init=False, repr=False, compare=False)
+    _index: dict | None = field(default=None, init=False, repr=False, compare=False)
 
     # ------------------------------------------------------------------
     # Mutation
     # ------------------------------------------------------------------
+
+    # Artifacts and their hashes should only be changed through these
+    # methods, which keep the fingerprint and the hash index in step.
 
     def add_artifact(self, artifact: ResearchArtifact) -> None:
         """Append *artifact* and recompute the fingerprint.
@@ -77,8 +74,7 @@ class ArtifactComposition(TROVModel):
         Args:
             artifact: The artifact to add.
         """
-        self.artifacts.append(artifact)
-        self._recompute_fingerprint()
+        self.update(new_artifacts=[artifact])
 
     def add_hashes(self, artifact: ResearchArtifact, hashes: list[HashValue]) -> None:
         """Record new *hashes* on *artifact*, recomputing the fingerprint if any.
@@ -88,11 +84,30 @@ class ArtifactComposition(TROVModel):
             hashes: Hashes of the artifact's content; those with an
                 ``(algorithm, key_id)`` the artifact already has are ignored.
         """
-        added = artifact.add_hashes(hashes)
-        if added:
-            index = self._hash_index()
-            for h in added:
-                index.setdefault((h.slot, h.value), artifact)
+        self.update(new_hashes=[(artifact, hashes)])
+
+    def update(
+        self,
+        new_artifacts: list[ResearchArtifact] = (),
+        new_hashes: list[tuple[ResearchArtifact, list[HashValue]]] = (),
+    ) -> None:
+        """Add artifacts and hashes, then recompute the fingerprint once.
+
+        Args:
+            new_artifacts: Artifacts to append.
+            new_hashes: ``(artifact, hashes)`` pairs as for :meth:`add_hashes`.
+        """
+        index = self._hash_index()
+        changed = False
+        for artifact in new_artifacts:
+            self.artifacts.append(artifact)
+            self._index_hashes(index, artifact, artifact.hashes)
+            changed = True
+        for artifact, hashes in new_hashes:
+            added = artifact._merge_hashes(hashes)
+            self._index_hashes(index, artifact, added)
+            changed = changed or bool(added)
+        if changed:
             self._recompute_fingerprint()
 
     def require_comparable(self, slots: set[tuple[str, str | None]]) -> None:
@@ -114,7 +129,7 @@ class ArtifactComposition(TROVModel):
             if own <= {("none", None)}:  # symlinks and other non-files
                 continue
             if not own & slots:
-                names = ", ".join(_slot_name(s) for s in sorted(own, key=str))
+                names = ", ".join(describe_slot(*s) for s in sorted(own, key=str))
                 raise ValueError(
                     f"{artifact.artifact_id} was hashed only with {names}; "
                     "include at least one of these algorithms (with the same "
@@ -167,14 +182,20 @@ class ArtifactComposition(TROVModel):
     def _hash_index(self) -> dict:
         """Map every ``(slot, value)`` to the first artifact holding it.
 
-        Kept up to date by :meth:`add_hashes`, and extended here with
-        artifacts appended since it was last built.
+        Built on first use and kept up to date by :meth:`update`.
         """
-        for artifact in self.artifacts[self._indexed :]:
-            for h in artifact.hashes:
-                self._index.setdefault((h.slot, h.value), artifact)
-        self._indexed = len(self.artifacts)
+        if self._index is None:
+            self._index = {}
+            for artifact in self.artifacts:
+                self._index_hashes(self._index, artifact, artifact.hashes)
         return self._index
+
+    @staticmethod
+    def _index_hashes(
+        index: dict, artifact: ResearchArtifact, hashes: list[HashValue]
+    ) -> None:
+        for h in hashes:
+            index.setdefault((h.slot, h.value), artifact)
 
     def get_by_id(self, artifact_id: str) -> ResearchArtifact | None:
         """Return the artifact with the given ``@id``, or ``None``."""
@@ -183,9 +204,13 @@ class ArtifactComposition(TROVModel):
                 return artifact
         return None
 
-    def next_artifact_id(self) -> str:
-        """Return the next sequential artifact ``@id``."""
-        return f"{self.composition_id}/artifact/{len(self.artifacts)}"
+    def next_artifact_id(self, offset: int = 0) -> str:
+        """Return the next sequential artifact ``@id``.
+
+        Args:
+            offset: How many artifacts about to be added come before this one.
+        """
+        return f"{self.composition_id}/artifact/{len(self.artifacts) + offset}"
 
     # ------------------------------------------------------------------
     # JSON-LD serialisation
