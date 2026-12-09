@@ -33,6 +33,19 @@ class VerificationResult:
     #: content is as recorded, but the HMAC key given is not the one used.
     #: These do not make the package invalid.
     files_wrong_key: list[str] = field(default_factory=list)
+    #: The paths among :attr:`files_unverifiable` that the (right) HMAC key
+    #: would make checkable.
+    files_needing_key: list[str] = field(default_factory=list)
+
+    @property
+    def blocked_by_key(self) -> bool:
+        """``True`` when the HMAC key is all that kept the package from matching."""
+        return bool(self.files_needing_key) and not (
+            self.files_missing_in_arrangement
+            or self.mismatched_hashes
+            or self.files_missing_in_package
+            or len(self.files_needing_key) < len(self.files_unverifiable)
+        )
 
     @property
     def is_valid(self) -> bool:
@@ -139,6 +152,8 @@ class ReplicationPackage:
                 result.files_unverifiable.append(
                     (rel_filename, unverifiable[rel_filename])
                 )
+                if cls.needs_key(artifact):
+                    result.files_needing_key.append(rel_filename)
             elif cls._only_keyed_disagree(artifact, file_hashes):
                 result.files_wrong_key.append(rel_filename)
             else:
@@ -152,11 +167,24 @@ class ReplicationPackage:
         result.mismatched_hashes.sort()
         result.files_unverifiable.sort()
         result.files_wrong_key.sort()
+        result.files_needing_key.sort()
         return result
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def needs_key(artifact: ResearchArtifact) -> bool:
+        """Whether only the HMAC key can make *artifact* checkable.
+
+        True when it has a keyed hash and no unkeyed one tro-utils can
+        compute, e.g. ``{hmac-sha256}`` or ``{hmac-sha256, blake3}``.
+        """
+        return any(is_keyed(h.algorithm) for h in artifact.hashes) and not any(
+            not is_keyed(h.algorithm) and h.algorithm in SUPPORTED_ALGORITHMS
+            for h in artifact.hashes
+        )
 
     @staticmethod
     def _usable_algorithms(

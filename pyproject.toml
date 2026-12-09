@@ -15,7 +15,7 @@ description = "Utilities for creating, editing and interacting with TROs"
 readme = "README.md"
 dynamic = ["version"]
 dependencies = [
-  "Click>=7.0",
+  "Click>=8.0",
   "jinja2",
   "packaging",
   "python-gnupg",

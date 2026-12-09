@@ -12,6 +12,7 @@ from . import TRPAttribute, __version__
 from .models.arrangement import ArtifactArrangement
 from .models.composition import ArtifactComposition
 from .models.hashing import DEFAULT_ALGORITHMS, SUPPORTED_ALGORITHMS, Hasher, is_keyed
+from .replication_package import ReplicationPackage
 from .tro_utils import TRO, normalize_fingerprint
 
 console = Console()
@@ -477,8 +478,9 @@ def _verification_key(ctx, tro):
 
     The key is read only for an arrangement with keyed hashes.  If it cannot
     be read (an unreadable file, or two conflicting sources), that is an
-    error only for an arrangement with files that have nothing but keyed
-    hashes; others are checked through their unkeyed hashes, with a warning.
+    error only for an arrangement with files only the key can check (see
+    ReplicationPackage.needs_key); others are checked through their unkeyed
+    hashes, with a warning.
     """
     artifacts = {a.artifact_id: a for a in tro._model.composition.artifacts}
     state = {}
@@ -490,12 +492,12 @@ def _verification_key(ctx, tro):
         )
         if arrangement is None:
             return None  # check_replication_package() reports it
-        hashes = [
-            artifacts[loc.artifact_id].hashes
+        used = [
+            artifacts[loc.artifact_id]
             for loc in arrangement.locations
             if loc.artifact_id in artifacts
         ]
-        if not any(is_keyed(h.algorithm) for hs in hashes for h in hs):
+        if not any(is_keyed(h.algorithm) for a in used for h in a.hashes):
             return None
         if not state:
             try:
@@ -504,7 +506,7 @@ def _verification_key(ctx, tro):
                 state["error"] = e
         if "error" not in state:
             return state["key"]
-        if any(all(is_keyed(h.algorithm) for h in hs) for hs in hashes):
+        if any(ReplicationPackage.needs_key(a) for a in used):
             raise state["error"]
         if not state.get("warned"):
             click.secho(
@@ -523,8 +525,8 @@ def _verification_key(ctx, tro):
     help=(
         "Verify a replication package against the TRO. Exits 1 if the package "
         "does not match the arrangement given with --arrangement-id or, without "
-        "it, any arrangement; exits 2 if that could not be checked for want of "
-        "the HMAC key."
+        "it, any arrangement; exits 2 instead if the HMAC key (missing, "
+        "unreadable or with another key id) is all that kept it from matching."
     )
 )
 @click.argument("declaration", type=click.Path(exists=True), required=False)
@@ -576,6 +578,7 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
     hmac_key_id = ctx.find_root().params.get("hmac_key_id")
     key_error = None
     matched = False
+    blocked_by_key = False
     for arrangement in arrangements:
         msg = (
             f"Verifying that arrangement '{arrangement}' matches package contents "
@@ -599,6 +602,7 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
         result = tro.check_replication_package(
             arrangement, package, subpath, hmac_key, hmac_key_id
         )
+        blocked_by_key = blocked_by_key or result.blocked_by_key
         extra = result.files_missing_in_arrangement  # in the package only
         mismatched = result.mismatched_hashes
         missing = result.files_missing_in_package  # in the arrangement only
@@ -657,6 +661,12 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
     if not matched:
         if key_error is not None:
             raise key_error
+        if blocked_by_key:
+            raise click.UsageError(
+                "Some files can only be checked with the HMAC key. Pass it "
+                "with --hmac-key-file, --hmac-key or TRO_HMAC_KEY, and its "
+                "--hmac-key-id if the TRO records one."
+            )
         ctx.exit(1)
 
 

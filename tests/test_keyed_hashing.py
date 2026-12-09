@@ -644,6 +644,54 @@ class TestCLI:
         assert "✓" in r.output
         assert "HMAC key given is probably not the one" in r.output
 
+    def test_missing_key_exits_2(self, env):
+        """No key at all is told apart from a mismatch, as an unreadable one is."""
+        ws, decl, base = env
+        runner = CliRunner()
+        runner.invoke(cli, base + ["arrangement", "add", "-a", "hmac-sha256", str(ws)])
+        verify = ["--declaration", str(decl), "verify-package", str(ws)]
+        r = runner.invoke(cli, verify, env={"TRO_HMAC_KEY_FILE": None})
+        assert r.exit_code == 2, r.output
+        assert "can only be checked with the HMAC key" in r.output
+        # A real mismatch besides decides the outcome
+        (ws / "extra.txt").write_text("x")
+        r = runner.invoke(cli, verify, env={"TRO_HMAC_KEY_FILE": None})
+        assert r.exit_code == 1, r.output
+
+    def test_unsupported_algorithm_does_not_replace_the_key(self, tmp_path):
+        """{hmac-sha256, blake3} still needs the key: blake3 cannot be computed."""
+        pkg = tmp_path / "pkg"
+        pkg.mkdir()
+        (pkg / "f").write_bytes(b"x")
+        tro = TransparentResearchObject()
+        tro.composition.add_artifact(
+            ResearchArtifact(
+                "composition/1/artifact/0",
+                [HashValue("hmac-sha256", _hmac(b"x")), HashValue("blake3", "aa")],
+                "text/plain",
+            )
+        )
+        tro.arrangements.append(
+            ArtifactArrangement(
+                "arrangement/0",
+                locations=[
+                    ArtifactLocation(
+                        "arrangement/0/location/0", "composition/1/artifact/0", "f"
+                    )
+                ],
+            )
+        )
+        decl = tmp_path / "t.jsonld"
+        tro.save(decl)
+        verify = ["--declaration", str(decl), "verify-package", str(pkg)]
+        runner = CliRunner()
+        r = runner.invoke(cli, verify, env={"TRO_HMAC_KEY_FILE": str(tmp_path)})
+        assert r.exit_code == 2, r.output
+        assert "Cannot read HMAC key file" in r.output
+        assert "ignoring the HMAC key" not in r.output
+        r = runner.invoke(cli, ["--hmac-key", KEY.decode()] + verify)
+        assert r.exit_code == 0, r.output
+
     def test_key_file_variable_checked_lazily(self, env, tmp_path):
         ws, decl, base = env
         runner = CliRunner()
