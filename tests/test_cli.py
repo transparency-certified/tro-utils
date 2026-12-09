@@ -323,8 +323,23 @@ class TestVerifyCommands:
         result = runner.invoke(
             cli, ["verify-package", str(tro_file), str(temp_workspace)]
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         assert "✗" in result.output
+
+    def test_verify_package_exit_code_follows_arrangement(
+        self, runner, tmp_path, temp_workspace, trs_profile
+    ):
+        """Without -a one matching arrangement suffices; with -a it must match."""
+        tro_file = tmp_path / "test_tro.jsonld"
+        add = ["--declaration", str(tro_file), "--profile", trs_profile]
+        add += ["arrangement", "add", str(temp_workspace)]
+        runner.invoke(cli, add)
+        (temp_workspace / "data.csv").write_text("modified")
+        runner.invoke(cli, add)
+        verify = ["verify-package", str(tro_file), str(temp_workspace)]
+        assert runner.invoke(cli, verify).exit_code == 0
+        assert runner.invoke(cli, verify + ["-a", "arrangement/1"]).exit_code == 0
+        assert runner.invoke(cli, verify + ["-a", "arrangement/0"]).exit_code == 1
 
     def test_verify_package_verbose(
         self, runner, tmp_path, temp_workspace, trs_profile
@@ -355,7 +370,7 @@ class TestVerifyCommands:
                 "--verbose",
             ],
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         # Verify verbose output includes file details
         # The Rich library output includes file names when there are mismatches
         assert "data.csv" in result.output or "extra.txt" in result.output

@@ -151,6 +151,8 @@ key compromised only after the timestamp passes with a warning. Without a
 tro-utils verify-package <declaration> <package> [-a ARRANGEMENT] [-s SUBPATH] [-v]
 ```
 Verifies a replication package (directory or `.zip`) against the hashes stored in an arrangement.
+With `-a`, the command exits with status 1 unless the package matches that arrangement; without it,
+every arrangement is tried and the command exits with status 1 unless at least one matches.
 Every hash that can be recomputed is checked; `hmac-sha256` hashes only when the HMAC key is given
 (see [Keyed hashes](#keyed-hashes-hmac-sha256)).
 
@@ -295,8 +297,8 @@ an `hmac-sha256` cannot be told apart from changed content, so with a wrong key 
 A key given on the command line takes precedence over one in the environment, and the key is read
 only by commands that need it. An empty key is refused. If the key cannot be read, `verify-package`
 still checks arrangements whose files all have unkeyed hashes, with a warning. Arrangements that
-need the key are reported as not checked, the remaining ones are still verified, and the command
-then exits with the error.
+need the key are reported as not checked and the remaining ones are still verified; if none of the
+checked arrangements matched, the command exits with the error (status 2).
 
 In the Python API, `get_arrangement_path_hash_map()` maps each path to its `sha256` (comparable with
 `TRO.sha256_for_file()`), or to `None` for files that have only keyed hashes.

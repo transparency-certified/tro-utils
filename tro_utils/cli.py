@@ -519,7 +519,14 @@ def _verification_key(ctx, tro):
     return key_for
 
 
-@cli.command(help="Verify the integrity of the TRO")
+@cli.command(
+    help=(
+        "Verify a replication package against the TRO. Exits 1 if the package "
+        "does not match the arrangement given with --arrangement-id or, without "
+        "it, any arrangement; exits 2 if that could not be checked for want of "
+        "the HMAC key."
+    )
+)
 @click.argument("declaration", type=click.Path(exists=True), required=False)
 # Optional only so that DECLARATION can be left out; the command checks it.
 @click.argument(
@@ -568,6 +575,7 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
     key_for = _verification_key(ctx, tro)
     hmac_key_id = ctx.find_root().params.get("hmac_key_id")
     key_error = None
+    matched = False
     for arrangement in arrangements:
         msg = (
             f"Verifying that arrangement '{arrangement}' matches package contents "
@@ -595,6 +603,7 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
         mismatched = result.mismatched_hashes
         missing = result.files_missing_in_package  # in the arrangement only
         if result.is_valid:
+            matched = True
             click.secho(" ✓", fg="green")
         else:
             click.secho(" ✗", fg="red")
@@ -643,8 +652,12 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
             console.print(table)
             console.print()
 
-    if key_error is not None:
-        raise key_error
+    # With --arrangement-id that arrangement must match; without it, the
+    # package is expected to match one of them.
+    if not matched:
+        if key_error is not None:
+            raise key_error
+        ctx.exit(1)
 
 
 @cli.group(help="Manage arrangements in the TRO")

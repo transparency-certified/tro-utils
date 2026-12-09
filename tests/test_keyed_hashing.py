@@ -608,14 +608,25 @@ class TestCLI:
             ["--declaration", str(decl), "verify-package", str(ws)],
             env={"TRO_HMAC_KEY_FILE": str(tmp_path)},  # a directory
         )
-        assert r.exit_code == 2
+        # arrangement/1 matched, so the package passes despite the key
+        assert r.exit_code == 0, r.output
         lines = r.output.splitlines()
         first = next(i for i, ln in enumerate(lines) if "'arrangement/0'" in ln)
         assert lines[first].endswith("✗")
         assert lines[first + 1].startswith("  Not checked: ")
         assert "Cannot read HMAC key file" in lines[first + 1]
         assert any("'arrangement/1'" in ln and ln.endswith("✓") for ln in lines)
-        assert lines[-1].startswith("Error: ")
+        assert not any(ln.startswith("Error: ") for ln in lines)
+
+        # When nothing matched, the key error is what the command exits with
+        (ws / "code.py").write_bytes(b"changed")
+        r = runner.invoke(
+            cli,
+            ["--declaration", str(decl), "verify-package", str(ws)],
+            env={"TRO_HMAC_KEY_FILE": str(tmp_path)},
+        )
+        assert r.exit_code == 2
+        assert r.output.splitlines()[-1].startswith("Error: ")
 
     def test_wrong_key_warning(self, env, tmp_path):
         ws, decl, base = env
