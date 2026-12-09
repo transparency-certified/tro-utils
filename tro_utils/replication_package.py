@@ -29,6 +29,10 @@ class VerificationResult:
     #: keyed hashes checked without the (right) HMAC key, algorithms
     #: tro-utils does not implement, or symlinks recorded without a hash.
     files_unverifiable: list[tuple[str, str]] = field(default_factory=list)
+    #: Files whose unkeyed hashes matched but whose keyed hashes did not: the
+    #: content is as recorded, but the HMAC key given is not the one used.
+    #: These do not make the package invalid.
+    files_wrong_key: list[str] = field(default_factory=list)
 
     @property
     def is_valid(self) -> bool:
@@ -135,6 +139,8 @@ class ReplicationPackage:
                 result.files_unverifiable.append(
                     (rel_filename, unverifiable[rel_filename])
                 )
+            elif cls._only_keyed_disagree(artifact, file_hashes):
+                result.files_wrong_key.append(rel_filename)
             else:
                 mismatch = cls._mismatch(artifact, file_hashes)
                 if mismatch is not None:
@@ -145,6 +151,7 @@ class ReplicationPackage:
         result.files_missing_in_arrangement.sort()
         result.mismatched_hashes.sort()
         result.files_unverifiable.sort()
+        result.files_wrong_key.sort()
         return result
 
     # ------------------------------------------------------------------
@@ -180,6 +187,23 @@ class ReplicationPackage:
             return f"hashed only with {names}; needs the HMAC key"
         given = f"key id {key_id!r}" if key_id else "no key id"
         return f"hashed only with {names}, but the key given has {given}"
+
+    @staticmethod
+    def _only_keyed_disagree(
+        artifact: ResearchArtifact, file_hashes: list[HashValue]
+    ) -> bool:
+        """Whether the unkeyed hashes agree and only keyed ones differ.
+
+        The unkeyed hashes vouch for the content, so the keyed ones were
+        recomputed with a different key than the one recorded.
+        """
+        disagreeing = artifact.disagreeing(file_hashes)
+        if not disagreeing or any(not is_keyed(h.algorithm) for h, _ in disagreeing):
+            return False
+        return any(
+            not is_keyed(algorithm)
+            for algorithm, _ in artifact.shared_slots(file_hashes)
+        )
 
     @staticmethod
     def _mismatch(

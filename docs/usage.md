@@ -288,10 +288,15 @@ listed as not checked, with the reason, while the rest of the arrangement is sti
 `TRO_HMAC_KEY_FILE` (and `TRO_HMAC_KEY_ID`, if one was recorded) set, the keyed hashes are checked
 too. Files missing from the arrangement are always reported with their `sha256`.
 
+If a file's `sha256` matches but its `hmac-sha256` does not, the content is as recorded and the key
+given is the wrong one: the file passes, and `verify-package` warns about the key. A file with only
+an `hmac-sha256` cannot be told apart from changed content, so with a wrong key it fails.
+
 A key given on the command line takes precedence over one in the environment, and the key is read
 only by commands that need it. An empty key is refused. If the key cannot be read, `verify-package`
-still checks arrangements whose files all have unkeyed hashes, with a warning, and fails only for
-those that need the key.
+still checks arrangements whose files all have unkeyed hashes, with a warning. Arrangements that
+need the key are reported as not checked, the remaining ones are still verified, and the command
+then exits with the error.
 
 In the Python API, `get_arrangement_path_hash_map()` maps each path to its `sha256` (comparable with
 `TRO.sha256_for_file()`), or to `None` for files that have only keyed hashes.

@@ -369,13 +369,29 @@ class TestVerification:
         (ws / "result.txt").unlink()
         assert self._verify(tro, 0, ws, hmac_key=KEY, key_id=KEY_ID).is_valid
 
-    def test_wrong_key_is_a_mismatch(self, workflow):
+    def test_wrong_key_blamed_when_sha256_matches(self, workflow):
+        """The sha256 vouches for the content, so the key is what is wrong."""
         tro, ws = workflow
         result = self._verify(tro, 1, ws, hmac_key=b"wrong", key_id=KEY_ID)
+        assert result.is_valid
+        assert result.files_wrong_key == ["code.py", "result.txt"]
+        assert not result.mismatched_hashes
+
+    def test_wrong_key_still_fails_keyed_only_files(self, workflow):
+        """Without an unkeyed hash a wrong key and changed content look alike."""
+        tro, ws = workflow
+        (ws / "restricted.csv").write_bytes(b"ssn\n123\n")
+        (ws / "result.txt").unlink()
+        result = self._verify(tro, 0, ws, hmac_key=b"wrong", key_id=KEY_ID)
         assert not result.is_valid
-        assert all(
-            exp.startswith("hmac-sha256:") for _, exp, _ in result.mismatched_hashes
-        )
+        assert [m[0] for m in result.mismatched_hashes] == ["restricted.csv"]
+        assert result.files_wrong_key == ["code.py"]
+
+    def test_changed_content_with_wrong_key_is_a_mismatch(self, workflow):
+        tro, ws = workflow
+        (ws / "code.py").write_bytes(b"print(2)\n")
+        result = self._verify(tro, 1, ws, hmac_key=b"wrong", key_id=KEY_ID)
+        assert [m[0] for m in result.mismatched_hashes] == ["code.py"]
 
     def test_tampering_detected(self, workflow):
         tro, ws = workflow
@@ -578,6 +594,45 @@ class TestCLI:
         assert r.exit_code == 2
         assert "Cannot read HMAC key file" in r.output
 
+    def test_broken_key_does_not_stop_the_loop(self, env, tmp_path):
+        ws, decl, base = env
+        runner = CliRunner()
+        runner.invoke(cli, base + ["arrangement", "add", "-a", "hmac-sha256", str(ws)])
+        (ws / "restricted.csv").unlink()
+        runner.invoke(
+            cli,
+            base + ["arrangement", "add", "-a", "hmac-sha256", "-a", "sha256", str(ws)],
+        )
+        r = runner.invoke(
+            cli,
+            ["--declaration", str(decl), "verify-package", str(ws)],
+            env={"TRO_HMAC_KEY_FILE": str(tmp_path)},  # a directory
+        )
+        assert r.exit_code == 2
+        lines = r.output.splitlines()
+        first = next(i for i, ln in enumerate(lines) if "'arrangement/0'" in ln)
+        assert lines[first].endswith("✗")
+        assert lines[first + 1].startswith("  Not checked: ")
+        assert "Cannot read HMAC key file" in lines[first + 1]
+        assert any("'arrangement/1'" in ln and ln.endswith("✓") for ln in lines)
+        assert lines[-1].startswith("Error: ")
+
+    def test_wrong_key_warning(self, env, tmp_path):
+        ws, decl, base = env
+        runner = CliRunner()
+        runner.invoke(
+            cli,
+            base + ["arrangement", "add", "-a", "hmac-sha256", "-a", "sha256", str(ws)],
+        )
+        r = runner.invoke(
+            cli,
+            ["--declaration", str(decl), "--hmac-key", "wrong", "--hmac-key-id"]
+            + [KEY_ID, "verify-package", str(ws)],
+        )
+        assert r.exit_code == 0, r.output
+        assert "✓" in r.output
+        assert "HMAC key given is probably not the one" in r.output
+
     def test_key_file_variable_checked_lazily(self, env, tmp_path):
         ws, decl, base = env
         runner = CliRunner()
@@ -735,6 +790,26 @@ class TestReviewRegressions:
         result = ReplicationPackage.verify(arr, comp, tmp_path)
         assert result.files_unverifiable == [("f", reason)]
         assert not result.mismatched_hashes
+
+    def test_snapshot_with_dangling_location_changes_nothing(self, tmp_path):
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "f.txt").write_text("content")
+        snap_comp = ArtifactComposition()
+        snap = ArtifactArrangement.from_directory(ws, snap_comp, "arrangement/0")
+        data = snap.to_snapshot(snap_comp)
+        data["trov:hasArtifactLocation"].append(
+            {
+                "@id": "arrangement/0/location/9",
+                "@type": "trov:ArtifactLocation",
+                "trov:artifact": {"@id": "composition/1/artifact/9"},
+                "trov:path": "ghost.txt",
+            }
+        )
+        target = ArtifactComposition()
+        with pytest.raises(ValueError, match="artifact/9"):
+            ArtifactArrangement.from_snapshot(data, target, "arrangement/0")
+        assert target.artifacts == [] and target.fingerprint is None
 
     def test_tuple_api_explains_failure(self, workflow, tmp_path):
         from tro_utils.tro_utils import TRO

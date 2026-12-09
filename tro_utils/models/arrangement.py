@@ -336,6 +336,13 @@ class ArtifactArrangement(TROVModel):
         Returns:
             A new :class:`ArtifactArrangement` whose locations point to
             artifacts in *target_composition*.
+
+        Raises:
+            ValueError: If the snapshot cannot be compared with
+                *target_composition*, or a location refers to an artifact the
+                snapshot does not contain.  *target_composition* is left
+                unchanged.
+            HashConflictError: As for :meth:`from_directory`.
         """
         from .artifact import ResearchArtifact
 
@@ -380,7 +387,6 @@ class ArtifactArrangement(TROVModel):
                         mime_type=artifact.mime_type,
                     )
             id_remap[snap_id] = existing.artifact_id
-        target_composition.update(list(new_artifacts.values()), new_hashes)
 
         # Rebuild locations with remapped artifact IDs, in path order so the
         # new location @ids do not depend on the snapshot's internal ordering.
@@ -391,6 +397,11 @@ class ArtifactArrangement(TROVModel):
         )
         for i, loc_data in enumerate(raw_locations):
             snap_art_id = loc_data["trov:artifact"]["@id"]
+            if snap_art_id not in id_remap:
+                raise ValueError(
+                    f"Snapshot location {loc_data['@id']!r} refers to "
+                    f"{snap_art_id!r}, which is not among its artifacts"
+                )
             locations.append(
                 ArtifactLocation(
                     location_id=f"{arrangement_id}/location/{i}",
@@ -398,6 +409,9 @@ class ArtifactArrangement(TROVModel):
                     path=loc_data["trov:path"],
                 )
             )
+
+        # Only now, with the whole snapshot accepted, change the composition.
+        target_composition.update(list(new_artifacts.values()), new_hashes)
 
         return cls(
             arrangement_id=arrangement_id,

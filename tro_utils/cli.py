@@ -567,6 +567,7 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
 
     key_for = _verification_key(ctx, tro)
     hmac_key_id = ctx.find_root().params.get("hmac_key_id")
+    key_error = None
     for arrangement in arrangements:
         msg = (
             f"Verifying that arrangement '{arrangement}' matches package contents "
@@ -575,9 +576,20 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
         if subpath:
             msg += f"::{subpath}"
         msg += "'"
+        # Before the message, so a warning about the key gets its own line.
+        try:
+            hmac_key = key_for(arrangement)
+        except click.ClickException as e:
+            # This arrangement needs the key; the others are still checked
+            # and the error is raised once they are.
+            click.echo(msg, nl=False)
+            click.secho(" ✗", fg="red")
+            click.secho(f"  Not checked: {e.format_message()}", fg="yellow")
+            key_error = e
+            continue
         click.echo(msg, nl=False)
         result = tro.check_replication_package(
-            arrangement, package, subpath, key_for(arrangement), hmac_key_id
+            arrangement, package, subpath, hmac_key, hmac_key_id
         )
         extra = result.files_missing_in_arrangement  # in the package only
         mismatched = result.mismatched_hashes
@@ -591,6 +603,13 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
         # about the package.
         for filepath, reason in result.files_unverifiable:
             click.secho(f"  Not checked: {filepath}: {reason}", fg="yellow")
+        if result.files_wrong_key:
+            click.secho(
+                f"  Warning: {len(result.files_wrong_key)} file(s) match their "
+                "unkeyed hashes but not their keyed ones; the HMAC key given is "
+                "probably not the one the TRO was made with.",
+                fg="yellow",
+            )
 
         if extra and verbose:
             table = Table(
@@ -623,6 +642,9 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
                 table.add_row(m)
             console.print(table)
             console.print()
+
+    if key_error is not None:
+        raise key_error
 
 
 @cli.group(help="Manage arrangements in the TRO")
