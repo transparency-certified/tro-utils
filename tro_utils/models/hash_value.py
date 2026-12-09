@@ -12,12 +12,32 @@ from typing import Any
 from ._base import TROVModel
 
 
+def describe_slot(algorithm: str, key_id: str | None) -> str:
+    """Name an ``(algorithm, key_id)`` pair for messages, e.g. ``hmac-sha256 (key id 'k')``."""
+    return f"{algorithm} (key id {key_id!r})" if key_id else algorithm
+
+
 @dataclass(frozen=True)
 class HashValue(TROVModel):
-    """Immutable (algorithm, hex-value) pair."""
+    """Immutable (algorithm, hex-value) pair.
+
+    *key_id* names the secret key of a keyed hash (``trov:hashKeyId``); it is
+    ``None`` for unkeyed algorithms.
+    """
 
     algorithm: str
     value: str
+    key_id: str | None = None
+
+    @property
+    def slot(self) -> tuple[str, str | None]:
+        """The ``(algorithm, key_id)`` pair two hashes must share to be compared."""
+        return (self.algorithm, self.key_id)
+
+    @property
+    def label(self) -> str:
+        """The algorithm, with its key id if any; see :func:`describe_slot`."""
+        return describe_slot(self.algorithm, self.key_id)
 
     # ------------------------------------------------------------------
     # Convenience constructors
@@ -57,11 +77,34 @@ class HashValue(TROVModel):
     # ------------------------------------------------------------------
 
     def to_jsonld(self) -> dict[str, Any]:
-        """Serialise to ``{"trov:hashAlgorithm": ..., "trov:hashValue": ...}``."""
-        return {
+        """Serialise to ``{"trov:hashAlgorithm": ..., "trov:hashValue": ...}``.
+
+        ``trov:hashKeyId`` is added when the hash names a key.
+        """
+        result = {
             "trov:hashAlgorithm": self.algorithm,
             "trov:hashValue": self.value,
         }
+        if self.key_id is not None:
+            result["trov:hashKeyId"] = self.key_id
+        return result
+
+    @classmethod
+    def all_from_jsonld(cls, data: dict[str, Any] | list | str) -> list["HashValue"]:
+        """Deserialise every hash in a ``trov:hash`` value.
+
+        Accepts the same shapes as :meth:`from_jsonld`, but returns all the
+        hashes of a list rather than picking one.
+
+        Args:
+            data: JSON-LD hash representation.
+
+        Returns:
+            List of HashValue instances, in document order.
+        """
+        if isinstance(data, list):
+            return [cls.from_jsonld(entry) for entry in data]
+        return [cls.from_jsonld(data)]
 
     @classmethod
     def from_jsonld(cls, data: dict[str, Any] | list | str) -> "HashValue":
@@ -93,6 +136,7 @@ class HashValue(TROVModel):
             return cls(
                 algorithm=data["trov:hashAlgorithm"],
                 value=data["trov:hashValue"],
+                key_id=data.get("trov:hashKeyId"),
             )
 
         if "trov:sha256" in data:
