@@ -11,11 +11,14 @@ import os
 import pathlib
 import zipfile
 from dataclasses import dataclass, field
-from typing import Iterator
+from typing import BinaryIO, Callable, ContextManager, Iterator
 
 from .models.artifact import HashConflictError, ResearchArtifact
 from .models.hash_value import HashValue
 from .models.hashing import SUPPORTED_ALGORITHMS, Hasher, is_keyed
+
+#: Opens one package file for binary reading.
+_Opener = Callable[[], ContextManager[BinaryIO]]
 
 
 @dataclass
@@ -126,35 +129,35 @@ class ReplicationPackage:
             if artifact is not None:
                 expected[location.path] = artifact
 
-        # sha256 is always computed so that a mismatch can be reported with a
-        # hash anyone can check when the file shares no algorithm with the
-        # arrangement (see _mismatch).
-        algorithms = {"sha256": None}
+        # Each file is hashed only with the algorithms its artifact can be
+        # checked with; files outside the arrangement are not hashed at all.
+        hashers: dict[str, Hasher] = {}
         unverifiable: dict[str, str] = {}
         for path, artifact in expected.items():
             usable = cls._usable_algorithms(artifact, hmac_key, key_id)
             if usable:
-                algorithms.update(dict.fromkeys(usable))
+                hashers[path] = Hasher(tuple(usable), hmac_key=hmac_key, key_id=key_id)
             else:
                 unverifiable[path] = cls._unverifiable_reason(
                     artifact, hmac_key, key_id
                 )
-        hasher = Hasher(tuple(algorithms), hmac_key=hmac_key, key_id=key_id)
         result = VerificationResult()
 
-        for rel_filename, file_hashes in cls._iterate_package_files(
-            package, subpath, hasher
-        ):
+        for rel_filename, open_file in cls._iterate_package_files(package, subpath):
             artifact = expected.pop(rel_filename, None)
             if artifact is None:
                 result.files_missing_in_arrangement.append(rel_filename)
-            elif rel_filename in unverifiable:
+                continue
+            if rel_filename in unverifiable:
                 result.files_unverifiable.append(
                     (rel_filename, unverifiable[rel_filename])
                 )
                 if cls.needs_key(artifact):
                     result.files_needing_key.append(rel_filename)
-            elif cls._only_keyed_disagree(artifact, file_hashes):
+                continue
+            with open_file() as f:
+                file_hashes = hashers[rel_filename].hash_fileobj(f)
+            if cls._only_keyed_disagree(artifact, file_hashes):
                 result.files_wrong_key.append(rel_filename)
             else:
                 mismatch = cls._mismatch(artifact, file_hashes)
@@ -240,8 +243,8 @@ class ReplicationPackage:
         """Return ``(expected, actual)`` hash strings if *file_hashes* disagree.
 
         See :meth:`ResearchArtifact.matches`.  The pair shown is the first
-        hash that differs, or the main hash and the file's sha256 when they
-        share none.
+        hash that differs, or the main hash and the file's first hash when
+        they share none.
         """
         try:
             if artifact.matches(file_hashes):
@@ -259,30 +262,29 @@ class ReplicationPackage:
     def _iterate_package_files(
         package: str | pathlib.Path,
         subpath: str | None,
-        hasher: Hasher,
-    ) -> Iterator[tuple[str, list[HashValue]]]:
-        """Yield ``(relative_path, hashes)`` pairs from *package*.
+    ) -> Iterator[tuple[str, _Opener]]:
+        """Yield ``(relative_path, open_file)`` pairs from *package*.
 
         Args:
             package: Directory or zip archive path.
             subpath: Optional path prefix to strip (directories inside zip).
-            hasher: Computes the hashes of each file.
 
         Yields:
-            Tuples of ``(relative_filename, hashes)``.
+            Tuples of ``(relative_filename, open_file)``, where
+            ``open_file()`` opens the file for binary reading.  It is valid
+            only until the next item is requested.
         """
         package = pathlib.Path(package)
         if package.is_dir():
-            yield from ReplicationPackage._iter_directory(package, subpath, hasher)
+            yield from ReplicationPackage._iter_directory(package, subpath)
         else:
-            yield from ReplicationPackage._iter_zip(package, subpath, hasher)
+            yield from ReplicationPackage._iter_zip(package, subpath)
 
     @staticmethod
     def _iter_directory(
         root: pathlib.Path,
         subpath: str | None,
-        hasher: Hasher,
-    ) -> Iterator[tuple[str, list[HashValue]]]:
+    ) -> Iterator[tuple[str, _Opener]]:
         # os.walk yields filesystem order, so sort to keep the reported
         # discrepancy lists identical from one machine to the next.
         discovered: list[pathlib.Path] = []
@@ -296,14 +298,13 @@ class ReplicationPackage:
             rel = ReplicationPackage._apply_subpath(original, subpath)
             if rel is None:
                 continue
-            yield rel, hasher.hash_file(filepath)
+            yield rel, lambda filepath=filepath: open(filepath, "rb")
 
     @staticmethod
     def _iter_zip(
         zip_path: pathlib.Path,
         subpath: str | None,
-        hasher: Hasher,
-    ) -> Iterator[tuple[str, list[HashValue]]]:
+    ) -> Iterator[tuple[str, _Opener]]:
         with zipfile.ZipFile(zip_path, "r") as zf:
             for fileinfo in zf.infolist():
                 # ``zip -r`` stores an entry for each directory; only files
@@ -313,8 +314,7 @@ class ReplicationPackage:
                 rel = ReplicationPackage._apply_subpath(fileinfo.filename, subpath)
                 if rel is None:
                     continue
-                with zf.open(fileinfo.filename) as f:
-                    yield rel, hasher.hash_fileobj(f)
+                yield rel, lambda fileinfo=fileinfo: zf.open(fileinfo)
 
     @staticmethod
     def _apply_subpath(original: str, subpath: str | None) -> str | None:
