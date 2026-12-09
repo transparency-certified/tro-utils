@@ -610,6 +610,25 @@ class TRO:
     def verify_replication_package(
         self, arrangement_id, package, subpath=None, hmac_key=None, key_id=None
     ):
+        result = self.check_replication_package(
+            arrangement_id, package, subpath, hmac_key, key_id
+        )
+        return (
+            result.files_missing_in_arrangement,
+            result.mismatched_hashes,
+            result.files_missing_in_package,
+            result.is_valid,
+        )
+
+    def check_replication_package(
+        self, arrangement_id, package, subpath=None, hmac_key=None, key_id=None
+    ):
+        """Like :meth:`verify_replication_package`, returning the full result.
+
+        Returns:
+            A :class:`~tro_utils.replication_package.VerificationResult`,
+            which also lists the files that could not be checked.
+        """
         from .replication_package import ReplicationPackage
 
         arrangement = next(
@@ -622,14 +641,8 @@ class TRO:
                 f"Arrangement '{arrangement_id}' not found. "
                 f"Available arrangements: {available}"
             )
-        result = ReplicationPackage.verify(
+        return ReplicationPackage.verify(
             arrangement, self._model.composition, package, subpath, hmac_key, key_id
-        )
-        return (
-            result.files_missing_in_arrangement,
-            result.mismatched_hashes,
-            result.files_missing_in_package,
-            result.is_valid,
         )
 
     # ------------------------------------------------------------------

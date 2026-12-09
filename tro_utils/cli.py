@@ -4,6 +4,7 @@ import pathlib
 import sys
 
 import click
+from click.core import ParameterSource
 from rich.console import Console
 from rich.table import Table
 
@@ -16,24 +17,54 @@ from .tro_utils import TRO, normalize_fingerprint
 console = Console()
 
 
+_KEY_HINT = "'--hmac-key' / '--hmac-key-file'"
+
+
 def _hmac_key(ctx):
-    """Return the HMAC key given with the global options, or ``None``."""
-    params = ctx.find_root().params
-    key, key_file = params.get("hmac_key"), params.get("hmac_key_file")
-    if key is not None and key_file is not None:
-        raise click.UsageError("--hmac-key and --hmac-key-file are mutually exclusive.")
-    if key_file is not None:
-        return pathlib.Path(key_file).read_bytes()
-    if key is not None:
-        return key.encode("utf-8")
-    return None
+    """Return the HMAC key given with the global options, or ``None``.
+
+    Only called when a key is actually needed, so that a stale
+    ``TRO_HMAC_KEY_FILE`` does not break unrelated commands.
+    """
+    root = ctx.find_root()
+    given = [n for n in ("hmac_key", "hmac_key_file") if root.params.get(n) is not None]
+    if len(given) > 1:
+        # A flag on the command line beats a variable in the environment.
+        given = [
+            n
+            for n in given
+            if root.get_parameter_source(n) == ParameterSource.COMMANDLINE
+        ]
+        if len(given) != 1:
+            raise click.UsageError(
+                "--hmac-key and --hmac-key-file (or TRO_HMAC_KEY and "
+                "TRO_HMAC_KEY_FILE) are mutually exclusive."
+            )
+    if not given:
+        return None
+    if given[0] == "hmac_key_file":
+        path = pathlib.Path(root.params["hmac_key_file"])
+        try:
+            key = path.read_bytes()
+        except OSError as e:
+            raise click.BadParameter(
+                f"Cannot read HMAC key file {str(path)!r}: {e.strerror}",
+                param_hint=_KEY_HINT,
+            )
+    else:
+        key = root.params["hmac_key"].encode("utf-8")
+    if not key:
+        # Anyone could recompute hashes keyed with nothing.
+        raise click.BadParameter("The HMAC key is empty.", param_hint=_KEY_HINT)
+    return key
 
 
 def _hasher(ctx, algorithms):
     """Build the Hasher for *algorithms* (default: sha256) and the global key options."""
     algorithms = tuple(algorithms) or DEFAULT_ALGORITHMS
-    hmac_key = _hmac_key(ctx)
-    if hmac_key is None and any(is_keyed(a) for a in algorithms):
+    keyed = any(is_keyed(a) for a in algorithms)
+    hmac_key = _hmac_key(ctx) if keyed else None
+    if keyed and hmac_key is None:
         raise click.UsageError(
             "An HMAC key is required to hash with hmac-sha256. Pass it with "
             "--hmac-key-file, --hmac-key or TRO_HMAC_KEY."
@@ -206,7 +237,7 @@ class StringOrPath(click.ParamType):
 @click.option(
     "--hmac-key-file",
     envvar="TRO_HMAC_KEY_FILE",
-    type=click.Path(exists=True, dir_okay=False),
+    type=click.Path(dir_okay=False),
     required=False,
     help=(
         "File holding the secret key for hmac-sha256 hashes. Its bytes are "
@@ -477,7 +508,12 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
     else:
         arrangements = [arrangement_id]
 
-    hmac_key = _hmac_key(ctx)
+    keyed = any(
+        is_keyed(h.algorithm)
+        for artifact in tro._model.composition.artifacts
+        for h in artifact.hashes
+    )
+    hmac_key = _hmac_key(ctx) if keyed else None
     hmac_key_id = ctx.find_root().params.get("hmac_key_id")
     for arrangement in arrangements:
         msg = (
@@ -488,20 +524,21 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
             msg += f"::{subpath}"
         msg += "'"
         click.echo(msg, nl=False)
-        try:
-            missing, mismatched, extra, success = tro.verify_replication_package(
-                arrangement, package, subpath, hmac_key, hmac_key_id
-            )
-        except ValueError as e:
-            # Typically an arrangement hashed only with HMAC and no key given;
-            # the other arrangements may still be checkable.
-            click.secho(" ✗", fg="red")
-            click.secho(f"  {e}", fg="yellow", err=True)
-            continue
-        if success:
+        result = tro.check_replication_package(
+            arrangement, package, subpath, hmac_key, hmac_key_id
+        )
+        missing = result.files_missing_in_arrangement
+        mismatched = result.mismatched_hashes
+        extra = result.files_missing_in_package
+        if result.is_valid:
             click.secho(" ✓", fg="green")
         else:
             click.secho(" ✗", fg="red")
+
+        # Shown without --verbose: it is about how the check was run, not
+        # about the package.
+        for filepath, reason in result.files_unverifiable:
+            click.secho(f"  Not checked: {filepath}: {reason}", fg="yellow")
 
         if extra and verbose:
             table = Table(
@@ -655,12 +692,17 @@ def add(ctx, directory, ignore_dir, comment, from_snapshot, hash_algorithms):
         tro_description=tro_description,
         extra_context=extra_context or None,
     )
-    if from_snapshot:
-        tro.add_arrangement_from_snapshot(from_snapshot, comment=comment)
-    else:
-        tro.add_arrangement(
-            directory, ignore_dirs=ignore_dir, comment=comment, hasher=hasher
-        )
+    try:
+        if from_snapshot:
+            tro.add_arrangement_from_snapshot(from_snapshot, comment=comment)
+        else:
+            tro.add_arrangement(
+                directory, ignore_dirs=ignore_dir, comment=comment, hasher=hasher
+            )
+    except ValueError as e:
+        # Hashes that cannot be compared with the composition, or that
+        # conflict with it (e.g. a different HMAC key).  Nothing is saved.
+        raise click.ClickException(str(e))
     tro.save()
 
 

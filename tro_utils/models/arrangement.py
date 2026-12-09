@@ -85,6 +85,13 @@ class ArtifactArrangement(TROVModel):
 
         Returns:
             A new :class:`ArtifactArrangement`.
+
+        Raises:
+            ValueError: If *hasher* shares no algorithm with some artifact
+                already in *composition* (see
+                :meth:`ArtifactComposition.require_comparable`).
+            HashConflictError: If a file agrees with an existing artifact on
+                some algorithms and not others, e.g. under a different HMAC key.
         """
         import magic  # local import
 
@@ -110,6 +117,7 @@ class ArtifactArrangement(TROVModel):
 
         if hasher is None:
             hasher = Hasher()
+        composition.require_comparable({hasher.slot(a) for a in hasher.algorithms})
 
         # Hash all files in the directory
         file_hashes: dict[pathlib.Path, list[HashValue]] = {
@@ -325,6 +333,16 @@ class ArtifactArrangement(TROVModel):
             art_data["@id"]: ResearchArtifact.from_jsonld(art_data)
             for art_data in data.get("trov:hasArtifact", [])
         }
+
+        # The snapshot was hashed in one pass, so its files share their
+        # algorithms; symlinks, hashed as "none", are left out.
+        snap_slots = [
+            {h.slot for h in a.hashes}
+            for a in snap_artifacts.values()
+            if {h.slot for h in a.hashes} != {("none", None)}
+        ]
+        if snap_slots:
+            target_composition.require_comparable(set.intersection(*snap_slots))
 
         # Merge each snapshot artifact into the target composition, tracking
         # IDs.  Iterate in a fixed order: this decides the @id each artifact

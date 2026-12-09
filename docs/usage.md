@@ -273,10 +273,22 @@ arrangements collects the hashes of all of them; files are matched across arrang
 algorithms they share. `--hmac-key-id` is recorded as `trov:hashKeyId` so verifiers know which
 key to ask for. The composition fingerprint covers every hash value.
 
+Two safeguards keep one file from being recorded as two artifacts:
+
+- An arrangement must share at least one algorithm (and key id, for `hmac-sha256`) with every
+  artifact already in the TRO. Adding a `sha256`-only TRO's directory again with only
+  `-a hmac-sha256` is refused, as the two could not be told apart.
+- A file whose `sha256` matches an artifact but whose `hmac-sha256` does not was hashed with a
+  different key under the same key id; that is refused too.
+
 `verify-package` checks every hash it can recompute. Without the key, the final arrangement is
-still verified through its `sha256` hashes; an arrangement hashed only with `hmac-sha256` is
-reported as needing the key. With `TRO_HMAC_KEY_FILE` (and `TRO_HMAC_KEY_ID`, if one was recorded)
-set, the keyed hashes are checked too.
+still verified through its `sha256` hashes. Files that have only keyed hashes are listed as not
+checked, with the reason, while the rest of the arrangement is still verified. With
+`TRO_HMAC_KEY_FILE` (and `TRO_HMAC_KEY_ID`, if one was recorded) set, the keyed hashes are checked
+too. Files missing from the arrangement are always reported with their `sha256`.
+
+A key given on the command line takes precedence over one in the environment, and the key is read
+only by commands that need it. An empty key is refused.
 
 ---
 

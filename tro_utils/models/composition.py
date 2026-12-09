@@ -11,6 +11,11 @@ from .artifact import ResearchArtifact
 from .hash_value import HashValue
 
 
+def _slot_name(slot: tuple[str, str | None]) -> str:
+    algorithm, key_id = slot
+    return f"{algorithm} (key id {key_id!r})" if key_id else algorithm
+
+
 @dataclass(frozen=True)
 class CompositionFingerprint(TROVModel):
     """SHA-256 fingerprint over the sorted artifact hashes in a composition."""
@@ -58,6 +63,9 @@ class ArtifactComposition(TROVModel):
     composition_id: str = "composition/1"
     artifacts: list[ResearchArtifact] = field(default_factory=list)
     fingerprint: CompositionFingerprint | None = None
+    # (slot, value) -> first artifact with that hash; see _hash_index()
+    _index: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+    _indexed: int = field(default=0, init=False, repr=False, compare=False)
 
     # ------------------------------------------------------------------
     # Mutation
@@ -73,15 +81,45 @@ class ArtifactComposition(TROVModel):
         self._recompute_fingerprint()
 
     def add_hashes(self, artifact: ResearchArtifact, hashes: list[HashValue]) -> None:
-        """Record new *hashes* on *artifact* and recompute the fingerprint.
+        """Record new *hashes* on *artifact*, recomputing the fingerprint if any.
 
         Args:
             artifact: An artifact of this composition.
             hashes: Hashes of the artifact's content; those with an
                 ``(algorithm, key_id)`` the artifact already has are ignored.
         """
-        artifact.add_hashes(hashes)
-        self._recompute_fingerprint()
+        added = artifact.add_hashes(hashes)
+        if added:
+            index = self._hash_index()
+            for h in added:
+                index.setdefault((h.slot, h.value), artifact)
+            self._recompute_fingerprint()
+
+    def require_comparable(self, slots: set[tuple[str, str | None]]) -> None:
+        """Refuse new hashes that could not be compared with every artifact.
+
+        A file is recognised as an existing artifact only through an
+        ``(algorithm, key_id)`` both have.  Content hashed with *slots* that
+        share none with some artifact would become a second artifact for the
+        same bytes, so this is refused up front.
+
+        Args:
+            slots: The ``(algorithm, key_id)`` pairs about to be computed.
+
+        Raises:
+            ValueError: If some artifact shares none of *slots*.
+        """
+        for artifact in self.artifacts:
+            own = {h.slot for h in artifact.hashes}
+            if own <= {("none", None)}:  # symlinks and other non-files
+                continue
+            if not own & slots:
+                names = ", ".join(_slot_name(s) for s in sorted(own, key=str))
+                raise ValueError(
+                    f"{artifact.artifact_id} was hashed only with {names}; "
+                    "include at least one of these algorithms (with the same "
+                    "key id) so the same file is not recorded twice"
+                )
 
     def _recompute_fingerprint(self) -> None:
         self.fingerprint = CompositionFingerprint.compute(self.artifacts)
@@ -105,16 +143,38 @@ class ArtifactComposition(TROVModel):
         """Return the artifact whose content *hashes* describe, or ``None``.
 
         See :meth:`ResearchArtifact.matches`.  Artifacts that share no
-        ``(algorithm, key_id)`` with *hashes* cannot match, so content hashed
-        with disjoint sets of algorithms ends up as separate artifacts.
+        ``(algorithm, key_id)`` with *hashes* cannot match; see
+        :meth:`require_comparable`.
 
         Args:
             hashes: Hashes of some content.
+
+        Raises:
+            HashConflictError: If an artifact agrees with *hashes* on some
+                algorithms and disagrees on others.
         """
-        for artifact in self.artifacts:
+        index = self._hash_index()
+        candidates: list[ResearchArtifact] = []
+        for h in hashes:
+            artifact = index.get((h.slot, h.value))
+            if artifact is not None and all(artifact is not c for c in candidates):
+                candidates.append(artifact)
+        for artifact in candidates:
             if artifact.matches(hashes):
                 return artifact
         return None
+
+    def _hash_index(self) -> dict:
+        """Map every ``(slot, value)`` to the first artifact holding it.
+
+        Kept up to date by :meth:`add_hashes`, and extended here with
+        artifacts appended since it was last built.
+        """
+        for artifact in self.artifacts[self._indexed :]:
+            for h in artifact.hashes:
+                self._index.setdefault((h.slot, h.value), artifact)
+        self._indexed = len(self.artifacts)
+        return self._index
 
     def get_by_id(self, artifact_id: str) -> ResearchArtifact | None:
         """Return the artifact with the given ``@id``, or ``None``."""

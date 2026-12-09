@@ -12,7 +12,15 @@ from typing import Any
 
 from ._base import TROVModel
 from .hash_value import HashValue
-from .hashing import Hasher
+from .hashing import Hasher, is_keyed
+
+
+class HashConflictError(ValueError):
+    """Two sets of hashes agree on some algorithms and disagree on others.
+
+    For the same content this practically only happens when a keyed hash was
+    computed with a different secret key under the same ``trov:hashKeyId``.
+    """
 
 
 @dataclass(init=False)
@@ -41,11 +49,21 @@ class ResearchArtifact(TROVModel):
 
     @property
     def hash(self) -> HashValue:
-        """The artifact's main hash: its unkeyed sha256 if it has one, else the first."""
-        for h in self.hashes:
-            if h.algorithm == "sha256" and h.key_id is None:
-                return h
-        return self.hashes[0]
+        """The artifact's main hash.
+
+        Unkeyed hashes come before keyed ones and sha256 before other
+        algorithms; the rest are ordered by name.  The order the hashes were
+        added in plays no part, so the choice survives a save and reload.
+        """
+        return min(
+            self.hashes,
+            key=lambda h: (
+                is_keyed(h.algorithm),
+                h.algorithm != "sha256",
+                h.algorithm,
+                h.key_id or "",
+            ),
+        )
 
     # ------------------------------------------------------------------
     # Matching
@@ -56,18 +74,50 @@ class ResearchArtifact(TROVModel):
 
         They do when they share at least one ``(algorithm, key_id)`` with this
         artifact and agree on every one they share.
-        """
-        own = {h.slot: h.value for h in self.hashes}
-        shared = [h for h in hashes if h.slot in own]
-        return bool(shared) and all(own[h.slot] == h.value for h in shared)
 
-    def add_hashes(self, hashes: list[HashValue]) -> None:
-        """Record those of *hashes* whose ``(algorithm, key_id)`` is new here."""
+        Raises:
+            HashConflictError: If they agree on some shared algorithms and
+                disagree on others.
+        """
+        disagreeing = self.disagreeing(hashes)
+        shared = self.shared_slots(hashes)
+        if disagreeing and len(disagreeing) < len(shared):
+            expected, actual = disagreeing[0]
+            raise HashConflictError(
+                f"{self.artifact_id}: {expected.algorithm}"
+                + (f" (key id {expected.key_id!r})" if expected.key_id else "")
+                + " differs while the other hashes agree, so it was probably "
+                "computed with a different key"
+            )
+        return bool(shared) and not disagreeing
+
+    def shared_slots(self, hashes: list[HashValue]) -> set[tuple[str, str | None]]:
+        """The ``(algorithm, key_id)`` pairs both this artifact and *hashes* have."""
+        return {h.slot for h in self.hashes} & {h.slot for h in hashes}
+
+    def disagreeing(self, hashes: list[HashValue]) -> list[tuple[HashValue, HashValue]]:
+        """Return ``(own, other)`` pairs for each shared slot whose values differ."""
+        own = {h.slot: h for h in self.hashes}
+        return [
+            (own[h.slot], h)
+            for h in hashes
+            if h.slot in own and own[h.slot].value != h.value
+        ]
+
+    def add_hashes(self, hashes: list[HashValue]) -> list[HashValue]:
+        """Record those of *hashes* whose ``(algorithm, key_id)`` is new here.
+
+        Returns:
+            The hashes that were added.
+        """
         own = {h.slot for h in self.hashes}
+        added = []
         for h in hashes:
             if h.slot not in own:
                 self.hashes.append(h)
                 own.add(h.slot)
+                added.append(h)
+        return added
 
     # ------------------------------------------------------------------
     # Convenience constructors

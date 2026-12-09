@@ -13,14 +13,9 @@ import zipfile
 from dataclasses import dataclass, field
 from typing import Iterator
 
-from .models.artifact import ResearchArtifact
+from .models.artifact import HashConflictError, ResearchArtifact
 from .models.hash_value import HashValue
-from .models.hashing import (
-    DEFAULT_ALGORITHMS,
-    SUPPORTED_ALGORITHMS,
-    Hasher,
-    is_keyed,
-)
+from .models.hashing import SUPPORTED_ALGORITHMS, Hasher, is_keyed
 
 
 @dataclass
@@ -30,6 +25,9 @@ class VerificationResult:
     files_missing_in_arrangement: list[str] = field(default_factory=list)
     mismatched_hashes: list[tuple[str, str | None, str]] = field(default_factory=list)
     files_missing_in_package: list[str] = field(default_factory=list)
+    #: ``(path, reason)`` for files whose hashes could not be recomputed,
+    #: typically keyed hashes checked without the HMAC key.
+    files_unverifiable: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def is_valid(self) -> bool:
@@ -38,6 +36,7 @@ class VerificationResult:
             self.files_missing_in_arrangement
             or self.mismatched_hashes
             or self.files_missing_in_package
+            or self.files_unverifiable
         )
 
 
@@ -77,6 +76,9 @@ class ReplicationPackage:
         Each file is checked against every hash of its artifact that can be
         recomputed: the unkeyed ones always, the ``hmac-sha256`` ones when
         *hmac_key* is given and *key_id* matches their ``trov:hashKeyId``.
+        A file with no recomputable hash is listed in
+        :attr:`VerificationResult.files_unverifiable`; the others are still
+        checked.  Files not in the arrangement are reported with their sha256.
 
         Args:
             arrangement: :class:`~tro_utils.models.arrangement.ArtifactArrangement`
@@ -94,15 +96,27 @@ class ReplicationPackage:
             A :class:`VerificationResult` describing any discrepancies.
 
         Raises:
-            ValueError: If an artifact has only hashes that cannot be
-                recomputed without the (right) HMAC key.
+            ValueError: If *hmac_key* is empty.
         """
+        if hmac_key is not None and not hmac_key:
+            raise ValueError("The HMAC key must not be empty")
         expected: dict[str, ResearchArtifact] = {}
         for location in arrangement.locations:
             artifact = composition.get_by_id(location.artifact_id)
             if artifact is not None:
                 expected[location.path] = artifact
-        hasher = cls._hasher_for(expected, hmac_key, key_id)
+
+        # sha256 is always computed so that files outside the arrangement can
+        # be reported with a hash anyone can check.
+        algorithms = {"sha256": None}
+        unverifiable: dict[str, str] = {}
+        for path, artifact in expected.items():
+            usable = cls._usable_algorithms(artifact, hmac_key, key_id)
+            if usable:
+                algorithms.update(dict.fromkeys(usable))
+            elif any(is_keyed(h.algorithm) for h in artifact.hashes):
+                unverifiable[path] = cls._missing_key_reason(artifact, hmac_key, key_id)
+        hasher = Hasher(tuple(algorithms), hmac_key=hmac_key, key_id=key_id)
         result = VerificationResult()
 
         for rel_filename, file_hashes in cls._iterate_package_files(
@@ -114,18 +128,20 @@ class ReplicationPackage:
                 result.mismatched_hashes.append(
                     (rel_filename, None, file_hashes[0].to_string())
                 )
-                continue
-            mismatch = cls._mismatch(artifact, file_hashes)
-            if mismatch is not None:
-                expected_hash, actual_hash = mismatch
-                result.mismatched_hashes.append(
-                    (rel_filename, expected_hash, actual_hash)
+            elif rel_filename in unverifiable:
+                result.files_unverifiable.append(
+                    (rel_filename, unverifiable[rel_filename])
                 )
+            else:
+                mismatch = cls._mismatch(artifact, file_hashes)
+                if mismatch is not None:
+                    result.mismatched_hashes.append((rel_filename, *mismatch))
 
         # Files present in the arrangement but absent from the package
         result.files_missing_in_package = sorted(expected.keys())
         result.files_missing_in_arrangement.sort()
         result.mismatched_hashes.sort()
+        result.files_unverifiable.sort()
         return result
 
     # ------------------------------------------------------------------
@@ -133,36 +149,34 @@ class ReplicationPackage:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _hasher_for(
-        expected: dict[str, ResearchArtifact],
-        hmac_key: bytes | None,
-        key_id: str | None,
-    ) -> Hasher:
-        """Return a hasher for every recomputable algorithm *expected* uses."""
-        algorithms: dict[str, None] = {}
-        for path, artifact in expected.items():
-            usable = [
-                h.algorithm
-                for h in artifact.hashes
-                if h.algorithm in SUPPORTED_ALGORITHMS
-                and (
-                    not is_keyed(h.algorithm)
-                    or (hmac_key is not None and h.key_id == key_id)
-                )
-            ]
-            keyed = [h for h in artifact.hashes if is_keyed(h.algorithm)]
-            if not usable and keyed:
-                names = ", ".join(sorted({repr(h.key_id) for h in keyed}))
-                raise ValueError(
-                    f"{path!r} has only keyed hashes; verifying it needs the "
-                    f"HMAC key (key id {names})"
-                )
-            algorithms.update(dict.fromkeys(usable))
-        return Hasher(
-            algorithms=tuple(algorithms) or DEFAULT_ALGORITHMS,
-            hmac_key=hmac_key,
-            key_id=key_id,
+    def _usable_algorithms(
+        artifact: ResearchArtifact, hmac_key: bytes | None, key_id: str | None
+    ) -> list[str]:
+        """The algorithms of *artifact*'s hashes that can be recomputed."""
+        return [
+            h.algorithm
+            for h in artifact.hashes
+            if h.algorithm in SUPPORTED_ALGORITHMS
+            and (
+                not is_keyed(h.algorithm)
+                or (hmac_key is not None and h.key_id == key_id)
+            )
+        ]
+
+    @staticmethod
+    def _missing_key_reason(
+        artifact: ResearchArtifact, hmac_key: bytes | None, key_id: str | None
+    ) -> str:
+        """Explain why *artifact*'s keyed hashes cannot be recomputed."""
+        recorded = sorted(
+            {h.key_id for h in artifact.hashes if is_keyed(h.algorithm)},
+            key=lambda k: k or "",
         )
+        names = ", ".join(repr(k) if k else "no key id" for k in recorded)
+        if hmac_key is None:
+            return f"only keyed hashes; needs the HMAC key ({names})"
+        given = repr(key_id) if key_id else "no key id"
+        return f"keyed with {names}, but the key given has {given}"
 
     @staticmethod
     def _mismatch(
@@ -170,17 +184,21 @@ class ReplicationPackage:
     ) -> tuple[str, str] | None:
         """Return ``(expected, actual)`` hash strings if *file_hashes* disagree.
 
-        The file agrees with *artifact* when every hash they share matches and
-        they share at least one.
+        See :meth:`ResearchArtifact.matches`.  The pair shown is the first
+        hash that differs, or the main hash and the file's sha256 when they
+        share none.
         """
-        computed = {h.slot: h for h in file_hashes}
-        shared = [h for h in artifact.hashes if h.slot in computed]
-        for h in shared:
-            if computed[h.slot].value != h.value:
-                return h.to_string(), computed[h.slot].to_string()
-        if not shared:
-            return artifact.hash.to_string(), file_hashes[0].to_string()
-        return None
+        try:
+            if artifact.matches(file_hashes):
+                return None
+        except HashConflictError:
+            pass
+        disagreeing = artifact.disagreeing(file_hashes)
+        if disagreeing:
+            expected, actual = disagreeing[0]
+        else:
+            expected, actual = artifact.hash, file_hashes[0]
+        return expected.to_string(), actual.to_string()
 
     @staticmethod
     def _iterate_package_files(

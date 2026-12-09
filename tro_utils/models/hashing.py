@@ -69,10 +69,12 @@ class Hasher:
                 f"Unsupported hash algorithm(s): {unsupported}. "
                 f"Supported: {list(SUPPORTED_ALGORITHMS)}"
             )
-        if self.hmac_key is None and any(is_keyed(a) for a in algorithms):
-            raise ValueError(
-                f"An HMAC key is required to hash with {[a for a in algorithms if is_keyed(a)]}"
-            )
+        keyed = [a for a in algorithms if is_keyed(a)]
+        if keyed and self.hmac_key is None:
+            raise ValueError(f"An HMAC key is required to hash with {keyed}")
+        if keyed and not self.hmac_key:
+            # Anyone could recompute hashes keyed with nothing.
+            raise ValueError("The HMAC key must not be empty")
         object.__setattr__(self, "algorithms", algorithms)
 
     def slot(self, algorithm: str) -> tuple[str, str | None]:
