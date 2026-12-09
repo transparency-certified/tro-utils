@@ -133,6 +133,58 @@ _TEMPLATES = {
 }
 
 
+class _GlobalOptionsAware:
+    """Make subcommands point at the global options, which go before them.
+
+    The usage line reads ``tro-utils [GLOBAL OPTIONS] COMMAND [OPTIONS]``, and a
+    global option given after the command is reported as being in the wrong
+    place rather than as unknown.
+    """
+
+    def format_usage(self, ctx, formatter):
+        if ctx.parent is None:
+            return super().format_usage(ctx, formatter)
+        root = ctx.find_root()
+        sub_path = ctx.command_path[len(root.command_path) :]
+        formatter.write_usage(
+            f"{root.command_path} [GLOBAL OPTIONS]{sub_path}",
+            " ".join(self.collect_usage_pieces(ctx)),
+        )
+
+    def parse_args(self, ctx, args):
+        try:
+            return super().parse_args(ctx, args)
+        except click.NoSuchOption as e:
+            root = ctx.find_root()
+            global_opts = {
+                opt
+                for param in root.command.params
+                if not param.is_eager
+                for opt in param.opts + param.secondary_opts
+            }
+            name = e.option_name.partition("=")[0]
+            if ctx.parent is None or name not in global_opts:
+                raise
+            sub_path = ctx.command_path[len(root.command_path) + 1 :]
+            raise click.NoSuchOption(
+                e.option_name,
+                message=(
+                    f"{name} is a global option and goes before the command: "
+                    f"{root.command_path} {name} ... {sub_path} ..."
+                ),
+                ctx=ctx,
+            ) from None
+
+
+class _Command(_GlobalOptionsAware, click.Command):
+    pass
+
+
+class _Group(_GlobalOptionsAware, click.Group):
+    command_class = _Command
+    group_class = type
+
+
 class StringOrPath(click.ParamType):
     """Custom parameter type to accept either a valid string or a file path."""
 
@@ -159,7 +211,14 @@ class StringOrPath(click.ParamType):
             )
 
 
-@click.group()
+@click.group(
+    cls=_Group,
+    help=(
+        "Create, sign and verify Transparent Research Objects. The options "
+        "below are global: they go before the command name, e.g. "
+        "'tro-utils --hmac-key-file KEY verify-package TRO PACKAGE'."
+    ),
+)
 @click.version_option(__version__, "--version", "-v", prog_name="tro-utils")
 @click.option(
     "--declaration",
@@ -526,7 +585,10 @@ def _verification_key(ctx, tro):
         "Verify a replication package against the TRO. Exits 1 if the package "
         "does not match the arrangement given with --arrangement-id or, without "
         "it, any arrangement; exits 2 instead if the HMAC key (missing, "
-        "unreadable or with another key id) is all that kept it from matching."
+        "unreadable or with another key id) is all that kept it from matching. "
+        "To check hmac-sha256 hashes, pass the key with the global "
+        "--hmac-key-file or --hmac-key (and --hmac-key-id), before "
+        "'verify-package'."
     )
 )
 @click.argument("declaration", type=click.Path(exists=True), required=False)
