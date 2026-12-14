@@ -141,6 +141,39 @@ $ tro-utils --declaration sample_tro.jsonld performance list
  $ tro-utils --declaration sample_tro.jsonld report --template tro.md.jinja2 -o report.md
 ```
 
+## Upgrading to 0.7.0
+
+Declarations written by 0.6.x still load, but two things changed in what gets
+written, to meet the TRACE Specification as it is being developed (tro-checks'
+`trace-main` version), and one in what can be saved:
+
+- **`schema:creator` references the TRS instead of defining it again.** With no
+  `--tro-creator`, 0.6.x wrote the TRS a second time under `schema:creator`, as
+  well as under `trov:wasAssembledBy`. It is now written as
+  `{"@id": "<TRS @id>"}`, so anything that reads `schema:creator["schema:name"]`
+  straight from the JSON — a custom report template rendered outside
+  `tro-utils report`, say, or another tool — now finds no name there. The name
+  is under `trov:wasAssembledBy`; `tro-utils report` and `tro.creator` still
+  give the full creator. A declaration carrying the copy loses it the next time
+  it is saved (`arrangement add`, `performance add` or `sign`).
+- **Signed TROs record `trov:signingMechanism`.** `sign` now sets it to
+  `trov:GPGSigning`, before signing, so the signature and the timestamp cover
+  it. A TRO signed by 0.6.x does not have it, and gains it only when signed
+  again, which replaces its `.sig` and `.tsr`.
+- **A creator that claims the TRS `@id` for another agent cannot be saved.**
+  Giving `schema:creator` the TRS `@id` but a different name or type — a
+  `schema:Person` with the TRS IRI, say — makes `save()` raise rather than
+  write two conflicting descriptions of one node. Give the creator its own
+  `@id`, or none.
+- **Python API:**
+  - `TransparentResearchObject.creator` is a property. While no other creator
+    is given it is derived from the TRS on every read, so it follows changes
+    to the TRS; correcting a legacy `"trs"` `@id` (see
+    [Upgrading to 0.5.0](#upgrading-to-050)) corrects the creator too.
+  - `TransparentResearchObject` has a new `signing_mechanism` field, `None`
+    until the TRO is signed. It is placed after `tsa`, so code that passes the
+    later fields positionally must pass them by keyword instead.
+
 ## Upgrading to 0.6.1
 
 Two fixes to `verify-package`, one of which changes a Python return value.
