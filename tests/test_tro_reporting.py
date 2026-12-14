@@ -118,6 +118,9 @@ class TestTRSPropertiesInReport:
             },
         )
         assert "| Name         | shakuras |" in body
+        # The declaration only references a creator that is the TRS; the
+        # report still names it.
+        assert "| Created by   | shakuras |" in body
         assert "| Description  | My local system |" in body
         # schema:owner is a node, so the name has to be reached through it.
         assert "| Owner        | Some Operator |" in body

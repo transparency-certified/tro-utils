@@ -209,6 +209,7 @@ class TestReferencesUseTheSameId:
     """Everything that points at the TRS must use its identifier."""
 
     def test_performance_and_creator_reference_trs_id(self, tmp_path):
+        """The creator, being the TRS, only references it."""
         import datetime
 
         d = tmp_path / "w"
@@ -227,7 +228,7 @@ class TestReferencesUseTheSameId:
         graph = tro.to_jsonld()["@graph"][0]
 
         assert graph["trov:wasAssembledBy"]["@id"] == "https://example.org/trs"
-        assert graph["schema:creator"]["@id"] == "https://example.org/trs"
+        assert graph["schema:creator"] == {"@id": "https://example.org/trs"}
         performance = graph["trov:hasPerformance"][0]
         assert performance["trov:wasConductedBy"]["@id"] == "https://example.org/trs"
 

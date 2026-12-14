@@ -1133,9 +1133,9 @@ class TestCreatorType:
         creator = self._add_arrangement(
             runner, tmp_path / "t.jsonld", temp_workspace, trs_profile
         )
-        assert creator["@type"] == "schema:Organization"
-        # This fixture profile states neither @id nor a URL.
-        assert creator["@id"] == UNIDENTIFIED_TRS_ID
+        # trov:wasAssembledBy already defines the TRS, so the creator only
+        # references it.  This fixture profile states neither @id nor a URL.
+        assert creator == {"@id": UNIDENTIFIED_TRS_ID}
 
     def test_trs_id_from_profile_url(self, runner, tmp_path, temp_workspace):
         """A profile's schema:url identifies the TRS when it states no @id."""
@@ -1146,8 +1146,7 @@ class TestCreatorType:
             )
         )
         tro_file = tmp_path / "t.jsonld"
-        creator = self._add_arrangement(runner, tro_file, temp_workspace, str(profile))
-        assert creator["@id"] == "https://wholetale.org/"
+        self._add_arrangement(runner, tro_file, temp_workspace, str(profile))
         with open(tro_file) as f:
             graph = json.load(f)["@graph"][0]
         assert graph["trov:wasAssembledBy"]["@id"] == "https://wholetale.org/"
@@ -1164,10 +1163,11 @@ class TestCreatorType:
                 }
             )
         )
-        creator = self._add_arrangement(
-            runner, tmp_path / "t.jsonld", temp_workspace, str(profile)
-        )
-        assert creator["@id"] == "ex:trs"
+        tro_file = tmp_path / "t.jsonld"
+        self._add_arrangement(runner, tro_file, temp_workspace, str(profile))
+        with open(tro_file) as f:
+            graph = json.load(f)["@graph"][0]
+        assert graph["trov:wasAssembledBy"]["@id"] == "ex:trs"
 
     def test_nonconforming_profile_id_rejected(self, runner, tmp_path, temp_workspace):
         """A bare profile @id is reported rather than silently replaced."""

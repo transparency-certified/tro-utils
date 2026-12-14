@@ -108,17 +108,93 @@ class TestTROCreator:
     def test_default_creator_mirrors_trs(self):
         trs = TrustedResearchSystem(trs_id="trs", name="Whole Tale")
         tro = TransparentResearchObject(trs=trs)
-        assert tro.to_jsonld()["@graph"][0]["schema:creator"] == {
-            "@id": "trs",
-            "@type": "schema:Organization",
-            "schema:name": "Whole Tale",
-        }
+        assert tro.creator == Agent.organization("Whole Tale", "trs")
 
     def test_default_creator_falls_back_when_trs_unnamed(self):
         tro = TransparentResearchObject()
-        creator = tro.to_jsonld()["@graph"][0]["schema:creator"]
-        assert creator["@type"] == ORGANIZATION
-        assert creator["schema:name"] == "TRO utils"
+        assert tro.creator.agent_type == ORGANIZATION
+        assert tro.creator.name == "TRO utils"
+
+    def test_creator_that_is_trs_is_a_reference(self):
+        """The TRS is defined once, under trov:wasAssembledBy."""
+        trs = TrustedResearchSystem(trs_id="https://example.org/trs", name="Ex")
+        graph = TransparentResearchObject(trs=trs).to_jsonld()["@graph"][0]
+        assert graph["schema:creator"] == {"@id": "https://example.org/trs"}
+        assert graph["trov:wasAssembledBy"]["schema:name"] == "Ex"
+
+    def test_unidentified_trs_creator_is_defined_in_full(self):
+        """With no TRS @id there is nothing to reference."""
+        trs = TrustedResearchSystem(trs_id="", name="Ex")
+        graph = TransparentResearchObject(trs=trs).to_jsonld()["@graph"][0]
+        assert graph["schema:creator"] == {
+            "@type": ORGANIZATION,
+            "schema:name": "Ex",
+        }
+
+    def test_creator_that_is_trs_survives_roundtrip(self):
+        trs = TrustedResearchSystem(trs_id="https://example.org/trs", name="Ex")
+        tro = TransparentResearchObject(trs=trs)
+        restored = TransparentResearchObject.from_jsonld(tro.to_jsonld())
+        assert restored.creator == tro.creator
+        assert restored.to_jsonld() == tro.to_jsonld()
+
+    def test_duplicated_trs_creator_is_dropped(self):
+        """Earlier versions wrote the TRS a second time under schema:creator."""
+        trs = TrustedResearchSystem(trs_id="https://example.org/trs", name="Ex")
+        tro = TransparentResearchObject(trs=trs)
+        jld = tro.to_jsonld()
+        jld["@graph"][0]["schema:creator"] = {
+            "@id": "https://example.org/trs",
+            "@type": "schema:Organization",
+            "schema:name": "Ex",
+        }
+        restored = TransparentResearchObject.from_jsonld(jld)
+        assert restored.creator == Agent.organization("Ex", "https://example.org/trs")
+        assert restored.to_jsonld()["@graph"][0]["schema:creator"] == {
+            "@id": "https://example.org/trs"
+        }
+
+    def test_creator_follows_corrected_trs_id(self):
+        """Fixing a legacy TRS @id fixes the creator that duplicated it."""
+        trs = TrustedResearchSystem(trs_id="https://example.org/trs", name="Ex")
+        jld = TransparentResearchObject(trs=trs).to_jsonld()
+        graph = jld["@graph"][0]
+        graph["trov:wasAssembledBy"]["@id"] = "trs"
+        graph["schema:creator"] = {
+            "@id": "trs",
+            "@type": "schema:Organization",
+            "schema:name": "Ex",
+        }
+        restored = TransparentResearchObject.from_jsonld(jld)
+        restored.trs.trs_id = "https://wholetale.org/"
+        assert restored.creator == Agent.organization("Ex", "https://wholetale.org/")
+        assert restored.to_jsonld()["@graph"][0]["schema:creator"] == {
+            "@id": "https://wholetale.org/"
+        }
+
+    def test_other_agent_with_trs_id_is_kept_but_not_saved(self, tmp_path):
+        """A creator claiming the TRS @id is not silently swapped for the TRS."""
+        trs = TrustedResearchSystem(trs_id="https://example.org/trs", name="Ex")
+        alice = Agent.person("Alice", agent_id="https://example.org/trs")
+        tro = TransparentResearchObject(creator=alice, trs=trs)
+        assert tro.creator == alice
+        restored = TransparentResearchObject.from_jsonld(tro.to_jsonld())
+        assert restored.creator == alice
+        with pytest.raises(ValueError, match="describes a different agent"):
+            tro.save(tmp_path / "t.jsonld")
+
+    def test_assigned_creator_matching_trs_follows_it(self):
+        trs = TrustedResearchSystem(trs_id="https://example.org/trs", name="Ex")
+        tro = TransparentResearchObject(creator=Agent.person("Alice"), trs=trs)
+        tro.creator = Agent.organization("Ex", "https://example.org/trs")
+        tro.trs.name = "Renamed"
+        assert tro.creator.name == "Renamed"
+
+    def test_creator_with_other_id_is_defined_in_full(self):
+        agent = Agent.person("Alice", agent_id="https://orcid.org/0000")
+        trs = TrustedResearchSystem(trs_id="https://example.org/trs")
+        tro = TransparentResearchObject(creator=agent, trs=trs)
+        assert tro.to_jsonld()["@graph"][0]["schema:creator"] == agent.to_jsonld()
 
     def test_string_creator_coerced(self):
         tro = TransparentResearchObject(creator="Alice")
@@ -134,8 +210,8 @@ class TestTROCreator:
         }
 
     def test_never_serialises_a_bare_string(self):
-        """Even a mock/default creator is a node, never a plain name."""
-        for creator in (None, "Alice", Agent.person("Bob")):
+        """A creator given is a node, never a plain name."""
+        for creator in ("Alice", Agent.person("Bob")):
             tro = TransparentResearchObject(creator=creator)
             serialised = tro.to_jsonld()["@graph"][0]["schema:creator"]
             assert isinstance(serialised, dict)
