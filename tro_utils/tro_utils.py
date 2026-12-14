@@ -23,6 +23,7 @@ import graphviz
 
 from . import __version__, tsa
 from .models import TransparentResearchObject
+from .models.tro import GPG_SIGNING
 from .models.agent import ORGANIZATION, Agent
 from .models.trs import TrustedResearchSystem
 from .trs_keys import TRSKeyList, normalize_fingerprint
@@ -342,13 +343,15 @@ class TRO:
     def request_timestamp(self):
         """Request a timestamp from a remote TSA and store the result in a file.
 
-        The public key is attached and the declaration written out *before*
-        anything is hashed, so that the signature and the timestamp both cover
-        the declaration exactly as it ends up on disk. Injecting the key any
-        later — inside :meth:`trs_signature`, say — would make every TRO fail
-        its own :meth:`verify_timestamp`.
+        The public key and the signing mechanism are recorded and the
+        declaration written out *before* anything is hashed, so that the
+        signature and the timestamp both cover the declaration exactly as it
+        ends up on disk. Injecting either any later — inside
+        :meth:`trs_signature`, say — would make every TRO fail its own
+        :meth:`verify_timestamp`.
         """
         self.attach_public_key()
+        self._model.signing_mechanism = GPG_SIGNING
         self.save()
         ts_data = {
             "tro_declaration": hashlib.sha512(

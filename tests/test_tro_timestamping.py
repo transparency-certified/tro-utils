@@ -163,8 +163,9 @@ class TestTROTimestamping:
         """The timestamped payload must match what a verifier recomputes.
 
         Regression test for the ordering of ``attach_public_key()``: the public
-        key has to land in the declaration before it is hashed *and* be written
-        to disk, otherwise a signed TRO fails its own ``verify_timestamp()``.
+        key, and the signing mechanism with it, have to land in the declaration
+        before it is hashed *and* be written to disk, otherwise a signed TRO
+        fails its own ``verify_timestamp()``.
         """
         mock_encode.return_value = (TSA_DATA / "freetsa-2026.tsr").read_bytes()
         mock_tsr = _granted()
@@ -190,6 +191,7 @@ class TestTROTimestamping:
             saved = json.load(fp)
         public_key = saved["@graph"][0]["trov:wasAssembledBy"]["trov:publicKey"]
         assert public_key.startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----")
+        assert saved["@graph"][0]["trov:signingMechanism"] == {"@id": "trov:GPGSigning"}
 
         # A third party verifies from the files alone: no fingerprint, no
         # passphrase, no keyring.
