@@ -757,6 +757,9 @@ class TRO:
 
         data = {
             **graph,
+            # A creator that is the TRS is only referenced by @id in the
+            # declaration; templates are given the full node, as before.
+            "schema:creator": self._model.creator.to_jsonld(),
             "workflow_diagram": png_base64,
             "logo": base64.b64encode(_LOGO.read_bytes()).decode("utf-8"),
             "trps": [

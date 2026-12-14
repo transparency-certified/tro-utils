@@ -23,7 +23,7 @@ Setting the environment variable instead (e.g. `TRO_HMAC_KEY_FILE`) works with a
 | `--profile PATH` | `TRS_PROFILE` | Path to the TRS profile JSON |
 | `--gpg-fingerprint KEY` | `GPG_FINGERPRINT` | GPG key fingerprint for signing |
 | `--gpg-passphrase PASS` | `GPG_PASSPHRASE` | GPG key passphrase |
-| `--tro-creator TEXT` | `TRO_CREATOR` | Creator name for a new TRO; defaults to the TRS that assembled it |
+| `--tro-creator TEXT` | `TRO_CREATOR` | Creator name for a new TRO; defaults to the TRS that assembled it, which `schema:creator` then references by `@id`, since `trov:wasAssembledBy` already defines it |
 | `--tro-creator-type [person\|organization]` | `TRO_CREATOR_TYPE` | Whether `--tro-creator` names a `schema:Person` or a `schema:Organization` (default: `organization`) |
 | `--tro-name TEXT` | | Name field for a new TRO |
 | `--tro-description TEXT` | | Description field for a new TRO |
@@ -84,7 +84,8 @@ tro.save("old.jsonld")
 ```
 
 Whatever identifier the TRS ends up with is also what `trov:wasConductedBy` and
-the default `schema:creator` reference.
+the default `schema:creator` reference; a creator copied from the TRS in an old
+declaration follows the corrected identifier.
 
 ### Commands
 

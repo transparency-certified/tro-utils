@@ -60,7 +60,7 @@ class TransparentResearchObject(TROVModel):
     name: str = "Some TRO"
     description: str = "Some description"
     # An Agent, a JSON-LD agent dict, or a bare name (treated as an
-    # organization).  None mirrors the TRS -- see __post_init__.
+    # organization).  None mirrors the TRS -- see _set_creator.
     creator: Agent | dict | str | None = None
     date_created: datetime.datetime = field(default_factory=aware_now)
     vocabulary_version: str = str(TROV_VOCABULARY_VERSION)
@@ -78,12 +78,27 @@ class TransparentResearchObject(TROVModel):
         # ``schema:dateCreated`` must be unambiguous; a naive value is read as
         # local wall-clock time.  See ``ensure_aware``.
         self.date_created = ensure_aware(self.date_created)
-        # ``schema:creator`` is an agent node, never a bare name.  With no
-        # creator given, credit the TRS that assembled this TRO.
-        if self.creator is None:
-            self.creator = self._creator_from_trs()
-        else:
-            self.creator = Agent.coerce(self.creator)
+        # The creator setter could not see the TRS yet; see _set_creator.
+        self._set_creator(self._creator)
+
+    def _get_creator(self) -> Agent:
+        """Return the creator, which is the TRS unless another was given."""
+        if self._creator_is_trs():
+            return self._creator_from_trs()
+        return self._creator
+
+    def _set_creator(self, value: Agent | dict | str | None) -> None:
+        """Store *value* as the creator; ``None`` credits the TRS.
+
+        ``schema:creator`` is an agent node, never a bare name.  A creator
+        that just restates the TRS -- a reference to its ``@id``, or the full
+        node earlier versions wrote -- is stored as ``None`` too, so that it
+        keeps following the TRS when, say, its ``@id`` is corrected.
+        """
+        self._creator = None if value is None else Agent.coerce(value)
+        # During __init__ the creator is set before the TRS.
+        if "trs" in self.__dict__ and self._creator_is_trs():
+            self._creator = None
 
     def _creator_from_trs(self) -> Agent:
         """Return the TRS as a ``schema:Organization`` creator.
@@ -96,6 +111,46 @@ class TransparentResearchObject(TROVModel):
             agent_type=ORGANIZATION,
             agent_id=self.trs.trs_id or None,
         )
+
+    def _creator_is_trs(self) -> bool:
+        """Return ``True`` when the creator is the TRS that assembled this TRO.
+
+        A bare reference to the TRS ``@id`` counts; so does a full node that
+        says no more than :meth:`_creator_from_trs` would.
+        """
+        creator = self._creator
+        if creator is None:
+            return True
+        if not creator.agent_id or creator.agent_id != self.trs.trs_id:
+            return False
+        bare_ref = not creator.name and not creator.extra_fields
+        return bare_ref or creator == self._creator_from_trs()
+
+    def _creator_to_jsonld(self) -> dict[str, Any]:
+        """Return ``schema:creator``: a reference when the creator is the TRS.
+
+        ``trov:wasAssembledBy`` already defines the TRS, and defining it a
+        second time here would define one node in two places.
+        """
+        creator = self.creator
+        if self._creator_is_trs() and creator.agent_id:
+            return {"@id": creator.agent_id}
+        return creator.to_jsonld()
+
+    def _validate_creator(self) -> None:
+        """Check that a creator sharing the TRS ``@id`` describes the TRS.
+
+        Raises:
+            ValueError: If the creator carries the TRS ``@id`` but a different
+                name, type or other fields.
+        """
+        creator = self._creator
+        if not self._creator_is_trs() and creator.agent_id == self.trs.trs_id:
+            raise ValueError(
+                f"schema:creator has the TRS @id {creator.agent_id!r} but "
+                "describes a different agent; give it another @id, or leave "
+                "the creator unset to credit the TRS"
+            )
 
     # ------------------------------------------------------------------
     # File I/O
@@ -130,12 +185,14 @@ class TransparentResearchObject(TROVModel):
 
         Raises:
             ValueError: If the TRS ``@id``, a capability ``@id``, or a
-                performance attribute's ``trov:warrantedBy`` does not conform.
+                performance attribute's ``trov:warrantedBy`` does not conform,
+                or the creator claims the TRS ``@id`` for another agent.
                 See :func:`~tro_utils.models.trs.validate_trs_id` and
                 :func:`~tro_utils.models.trs.validate_capability_id`.
         """
         validate_trs_id(self.trs.trs_id, "TRS @id")
         self._validate_capability_references()
+        self._validate_creator()
         # The signature covers the LF-terminated serialization, so keep it
         # byte-for-byte on disk on every platform.
         with open(filepath, "w", newline="\n") as f:
@@ -372,7 +429,7 @@ class TransparentResearchObject(TROVModel):
         graph_node: dict[str, Any] = {
             "@id": self.tro_id,
             "@type": ["trov:TransparentResearchObject", "schema:CreativeWork"],
-            "schema:creator": Agent.coerce(self.creator).to_jsonld(),
+            "schema:creator": self._creator_to_jsonld(),
             "schema:dateCreated": ensure_aware(self.date_created).isoformat(),
             "schema:description": self.description,
             "schema:name": self.name,
@@ -512,3 +569,10 @@ class TransparentResearchObject(TROVModel):
             attributes=attributes,
             extra_context=extra_context,
         )
+
+
+# ``creator`` reads back the TRS while unset, so it is a property over the
+# dataclass field; assigned here so the field keeps its ``None`` default.
+TransparentResearchObject.creator = property(  # type: ignore[assignment]
+    TransparentResearchObject._get_creator, TransparentResearchObject._set_creator
+)
