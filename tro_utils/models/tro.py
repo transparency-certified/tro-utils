@@ -518,8 +518,10 @@ class TransparentResearchObject(TROVModel):
             tsa = TimeStampingAuthority.from_jsonld(graph["trov:wasTimestampedBy"])
 
         # Signing mechanism (optional): a reference, or a bare term as written
-        # by hand.
+        # by hand, possibly wrapped in a one-element list.
         signing_mechanism = graph.get("trov:signingMechanism")
+        if isinstance(signing_mechanism, list):
+            signing_mechanism = signing_mechanism[0] if signing_mechanism else None
         if isinstance(signing_mechanism, dict):
             signing_mechanism = signing_mechanism.get("@id")
 

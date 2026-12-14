@@ -219,8 +219,9 @@ Performance(id=trp/0): Processing run
 ```
 tro-utils [GLOBAL OPTIONS] sign
 ```
-Records the signing key's public half as `trov:publicKey` in the declaration, saves the
-declaration, GPG-signs it into a `.sig` file, and timestamps both into a `.tsr` file.
+Records the signing key's public half as `trov:publicKey`, and `trov:GPGSigning` as
+`trov:signingMechanism`, in the declaration, saves the declaration, GPG-signs it
+into a `.sig` file, and timestamps both into a `.tsr` file.
 This is the only command that needs a GPG key.
 
 ```
@@ -482,8 +483,8 @@ for p in tro.list_performances():
         print("  accessed", b["trov:arrangement"]["@id"], b.get("trov:boundTo"))
 
 # Save, sign, and timestamp. request_timestamp() attaches trov:publicKey and
-# re-saves the declaration before signing, so the .sig and .tsr always cover the
-# declaration as it exists on disk.
+# trov:signingMechanism and re-saves the declaration before signing, so the .sig
+# and .tsr always cover the declaration as it exists on disk.
 tro.save()
 tro.request_timestamp()
 tro.verify_timestamp()   # needs neither a key nor the gpg binary

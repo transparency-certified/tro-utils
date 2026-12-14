@@ -168,6 +168,15 @@ class TestTransparentResearchObject:
         restored = TransparentResearchObject.from_jsonld(jld)
         assert restored.signing_mechanism == GPG_SIGNING
 
+    def test_signing_mechanism_in_a_list_loads(self):
+        """A one-element list is valid JSON-LD for a single value."""
+        jld = self._make_tro().to_jsonld()
+        jld["@graph"][0]["trov:signingMechanism"] = [{"@id": "trov:GPGSigning"}]
+        restored = TransparentResearchObject.from_jsonld(jld)
+        assert restored.signing_mechanism == GPG_SIGNING
+        graph = restored.to_jsonld()["@graph"][0]
+        assert graph["trov:signingMechanism"] == {"@id": "trov:GPGSigning"}
+
     def test_full_workflow_roundtrip(self, tmp_path):
         d = tmp_path / "workdir"
         d.mkdir()
