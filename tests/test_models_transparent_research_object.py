@@ -10,6 +10,7 @@ from tro_utils.models import (
     TRSCapability,
     TrustedResearchSystem,
 )
+from tro_utils.models.tro import GPG_SIGNING
 
 
 class TestTransparentResearchObject:
@@ -141,6 +142,40 @@ class TestTransparentResearchObject:
         restored = TransparentResearchObject.from_jsonld(jld)
         assert restored.tsa is not None
         assert restored.tsa.public_key == "-----BEGIN PUBLIC KEY-----"
+
+    def test_signing_mechanism_absent_until_signed(self):
+        graph = self._make_tro().to_jsonld()["@graph"][0]
+        assert "trov:signingMechanism" not in graph
+
+    def test_signing_mechanism_is_a_reference(self):
+        """TROV predefines the mechanisms, so one is named by its @id."""
+        tro = self._make_tro()
+        tro.signing_mechanism = GPG_SIGNING
+        graph = tro.to_jsonld()["@graph"][0]
+        assert graph["trov:signingMechanism"] == {"@id": "trov:GPGSigning"}
+
+    def test_signing_mechanism_roundtrip(self):
+        """Loading and saving a signed TRO again keeps its signing mechanism."""
+        tro = self._make_tro()
+        tro.signing_mechanism = GPG_SIGNING
+        restored = TransparentResearchObject.from_jsonld(tro.to_jsonld())
+        assert restored.signing_mechanism == GPG_SIGNING
+        assert restored.to_jsonld() == tro.to_jsonld()
+
+    def test_signing_mechanism_as_bare_term_loads(self):
+        jld = self._make_tro().to_jsonld()
+        jld["@graph"][0]["trov:signingMechanism"] = "trov:GPGSigning"
+        restored = TransparentResearchObject.from_jsonld(jld)
+        assert restored.signing_mechanism == GPG_SIGNING
+
+    def test_signing_mechanism_in_a_list_loads(self):
+        """A one-element list is valid JSON-LD for a single value."""
+        jld = self._make_tro().to_jsonld()
+        jld["@graph"][0]["trov:signingMechanism"] = [{"@id": "trov:GPGSigning"}]
+        restored = TransparentResearchObject.from_jsonld(jld)
+        assert restored.signing_mechanism == GPG_SIGNING
+        graph = restored.to_jsonld()["@graph"][0]
+        assert graph["trov:signingMechanism"] == {"@id": "trov:GPGSigning"}
 
     def test_full_workflow_roundtrip(self, tmp_path):
         d = tmp_path / "workdir"

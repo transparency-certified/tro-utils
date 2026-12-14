@@ -30,6 +30,9 @@ from .tsa import TimeStampingAuthority
 
 TROV_VOCABULARY_VERSION = Version("0.1")
 
+#: The signing mechanism TROV predefines for a detached GPG signature.
+GPG_SIGNING = "trov:GPGSigning"
+
 _JSONLD_CONTEXT = {
     "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
     "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
@@ -66,6 +69,9 @@ class TransparentResearchObject(TROVModel):
     vocabulary_version: str = str(TROV_VOCABULARY_VERSION)
     trs: TrustedResearchSystem = field(default_factory=TrustedResearchSystem)
     tsa: TimeStampingAuthority | None = None
+    # The mechanism the TRO is signed with, e.g. GPG_SIGNING; None until it
+    # is signed.
+    signing_mechanism: str | None = None
     created_with_name: str | None = None
     created_with_version: str | None = None
     composition: ArtifactComposition = field(default_factory=ArtifactComposition)
@@ -444,6 +450,10 @@ class TransparentResearchObject(TROVModel):
         if self.tsa is not None:
             graph_node["trov:wasTimestampedBy"] = self.tsa.to_jsonld()
 
+        # TROV predefines the signing mechanisms, so one is given by reference.
+        if self.signing_mechanism is not None:
+            graph_node["trov:signingMechanism"] = {"@id": self.signing_mechanism}
+
         if self.created_with_name or self.created_with_version:
             created_with: dict[str, Any] = {
                 "@type": "schema:SoftwareApplication",
@@ -507,6 +517,14 @@ class TransparentResearchObject(TROVModel):
         if "trov:wasTimestampedBy" in graph:
             tsa = TimeStampingAuthority.from_jsonld(graph["trov:wasTimestampedBy"])
 
+        # Signing mechanism (optional): a reference, or a bare term as written
+        # by hand, possibly wrapped in a one-element list.
+        signing_mechanism = graph.get("trov:signingMechanism")
+        if isinstance(signing_mechanism, list):
+            signing_mechanism = signing_mechanism[0] if signing_mechanism else None
+        if isinstance(signing_mechanism, dict):
+            signing_mechanism = signing_mechanism.get("@id")
+
         # Composition
         composition = ArtifactComposition.from_jsonld(
             graph.get(
@@ -561,6 +579,7 @@ class TransparentResearchObject(TROVModel):
             ),
             trs=trs,
             tsa=tsa,
+            signing_mechanism=signing_mechanism,
             created_with_name=created_with.get("schema:name"),
             created_with_version=created_with.get("schema:softwareVersion"),
             composition=composition,
