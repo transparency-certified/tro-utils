@@ -221,6 +221,16 @@ def duplicate_procedure_id(procedures: list["OperatingProcedure"]) -> Any:
     return _first_duplicate([procedure.procedure_id for procedure in procedures])
 
 
+def duplicate_capability_id(capabilities: list["TRSCapability"]) -> Any:
+    """Return the first ``@id`` two of *capabilities* share, or ``None``.
+
+    In RDF the two would be one node, of both their types.  The ids must
+    already be valid (see :func:`validate_capability_id`): none is a TROV
+    term, so each is written one way only and compared as is.
+    """
+    return _first_duplicate([capability.capability_id for capability in capabilities])
+
+
 def duplicate_custom_term_id(custom_terms: list["CustomTerm"]) -> Any:
     """Return the first ``@id`` two of *custom_terms* share, or ``None``.
 
@@ -812,6 +822,11 @@ class TrustedResearchSystem(TROVModel):
             raise ValueError(
                 f"The TRS profile declares operating procedure "
                 f"{duplicate!r} more than once"
+            )
+        duplicate = duplicate_capability_id(capabilities)
+        if duplicate is not None:
+            raise ValueError(
+                f"The TRS profile declares capability {duplicate!r} more than once"
             )
         duplicate = duplicate_custom_term_id(custom_terms)
         if duplicate is not None:

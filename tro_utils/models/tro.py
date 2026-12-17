@@ -30,6 +30,7 @@ from .trs import (
     TrustedResearchSystem,
     capability_named_as_custom_term,
     custom_type_problem,
+    duplicate_capability_id,
     duplicate_custom_term_id,
     duplicate_procedure_id,
     iri_prefix,
@@ -327,6 +328,11 @@ class TransparentResearchObject(TROVModel):
             validate_capability_id(
                 capability.capability_id,
                 f"capability @id for {capability.capability_type!r}",
+            )
+        duplicate = duplicate_capability_id(self.trs.capabilities)
+        if duplicate is not None:
+            raise ValueError(
+                f"The TRS declares capability {duplicate!r} more than once"
             )
         for performance in self.performances:
             for attribute in performance.attributes:

@@ -66,7 +66,8 @@ its `@id` is required, and must be a full URL the TRS controls, as above, or a
 compact IRI that expands to one. It must not be a TROV term, such as
 `trov:CanProvideInternetIsolation`: that names the vocabulary's class, and a
 capability with it as its `@id` would be the same RDF node as the class. A
-relative id such as `trs/capability/1` is rejected too.
+relative id such as `trs/capability/1` is rejected too, as is an `@id` two
+capabilities share: in RDF they would be one node of both types.
 
 The TRS is a `schema:Organization`, so schema.org properties describe it.
 `schema:name` and `schema:description` map onto typed fields; every other key,
@@ -125,8 +126,8 @@ its `rdfs:subClassOf` one reference to one of those two classes; no two entries
 may share an `@id`. A type is matched against the entries as written, so
 `mytrs:CanProvideAuditLogging` does not declare the same type written in full.
 Map the prefix with the global `--extra-context mytrs=https://example.org/mytrs#`.
-A capability of a custom type needs its own `@id`: named by its type, it would
-be the same node as the type's entry here.
+Every capability needs its own `@id`, a custom-typed one included: named by its
+type, it would be the same node as the type's entry here.
 A profile with an undeclared custom capability type is refused when it loads,
 and a declaration with an undeclared custom capability or performance attribute
 type loads but cannot be saved. TRO attribute types stay TROV's own: the

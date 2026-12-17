@@ -172,7 +172,8 @@ allow:
   refused when the profile loads. Give each a URL under a domain the TRS
   controls, such as `https://trs.example.org/capability/internet-isolation`;
   a compact IRI outside TROV, such as `ex:internet-isolation`, is still
-  accepted. A declaration made with such a profile loads, and can be
+  accepted. No two capabilities may share an `@id`: in RDF they would be one
+  node of both types. A declaration made with such a profile loads, and can be
   reported on and verified, but cannot be saved — so not extended or
   signed — until its capability `@id`s and the warrants pointing at them are
   changed. Changing them changes what the capability is called, so do it
@@ -182,9 +183,9 @@ allow:
   that type declared under the TRS's `trov:customTerm`**, as the TRACE
   Specification requires: `{"@id": "mytrs:CanProvideAuditLogging",
   "rdfs:subClassOf": {"@id": "trov:TRSCapabilityType"}}` for a capability
-  type, or `trov:TRPAttributeType` for a performance attribute type. A
-  capability of a custom type needs an `@id` other than the type's. A TRS
-  profile with an undeclared custom capability type is refused when it
+  type, or `trov:TRPAttributeType` for a performance attribute type. Its
+  capabilities, like any other, each need their own `@id`, not the type's.
+  A TRS profile with an undeclared custom capability type is refused when it
   loads; a declaration with an undeclared custom capability or performance
   attribute type loads but cannot be saved. The declaration is matched as
   written, so `mytrs:CanProvideAuditLogging` does not declare the same type
@@ -215,8 +216,9 @@ allow:
   nothing about them — a resource outside the declaration named by an
   absolute IRI, or a capability or performance attribute of the TRS's own
   type — but not if it rules them out: `trov:InputsExcluded` may be warranted
-  by `["trov:CanExcludeInputs", "https://example.com/policy"]`, not by
-  `["trov:CanExcludeInputs", "trov:CanExcludeOutputs"]`. The TRACE
+  by a `trov:CanExcludeInputs` capability and `https://example.com/policy`,
+  not by a `trov:CanExcludeInputs` and a `trov:CanExcludeOutputs`
+  capability. The TRACE
   Specification allows several warrants without saying whether each must
   fit; this is tro-utils' reading. A loaded declaration that breaks these
   rules — or has an empty `trov:warrantedBy`, or a warrant naming nothing in

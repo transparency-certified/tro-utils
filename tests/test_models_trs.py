@@ -357,6 +357,48 @@ class TestTROVKeySpellings:
         with pytest.raises(ValueError, match="must be an absolute IRI"):
             loaded.save(tmp_path / "tro.jsonld")
 
+    def test_capability_id_shared_by_two_types_is_refused(self):
+        with pytest.raises(
+            ValueError,
+            match="declares capability 'https://trs.example.org/cap' more than once",
+        ):
+            TrustedResearchSystem.from_profile(
+                {
+                    "@id": "https://trs.example.org/",
+                    "trov:hasCapability": [
+                        {
+                            "@id": "https://trs.example.org/cap",
+                            "@type": "trov:CanExcludeInputs",
+                        },
+                        {
+                            "@id": "https://trs.example.org/cap",
+                            "@type": "trov:CanEnsureCodeIncludedInTROPackage",
+                        },
+                    ],
+                }
+            )
+
+    def test_capability_id_shared_by_two_types_loads_but_is_not_saved(self, tmp_path):
+        from tro_utils.models import TransparentResearchObject
+
+        tro = TransparentResearchObject(
+            trs=TrustedResearchSystem(trs_id="https://trs.example.org/")
+        )
+        data = tro.to_jsonld()
+        data["@graph"][0]["trov:wasAssembledBy"]["trov:hasCapability"] = [
+            {"@id": "https://trs.example.org/cap", "@type": "trov:CanExcludeInputs"},
+            {
+                "@id": "https://trs.example.org/cap",
+                "@type": "trov:CanEnsureCodeIncludedInTROPackage",
+            },
+        ]
+
+        loaded = TransparentResearchObject.from_jsonld(data)
+
+        assert len(loaded.trs.capabilities) == 2
+        with pytest.raises(ValueError, match="more than once"):
+            loaded.save(tmp_path / "tro.jsonld")
+
     def test_capability_given_twice_reported_by_add_attribute(self):
         from tro_utils.models import TransparentResearchObject
 
