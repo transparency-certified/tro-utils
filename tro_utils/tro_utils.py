@@ -809,6 +809,10 @@ class TRO:
                 for perf in self._model.performances
             ],
             "arrangements": arrangements,
+            "capabilities": [
+                {"type": format_types(cap.capability_type), "id": cap.capability_id}
+                for cap in self._model.trs.capabilities
+            ],
             "attributes": [
                 {
                     "type": format_types(attr.attribute_type),

@@ -5,7 +5,7 @@ Represents a transparency claim about a TRO as a whole.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ._base import TROVModel
@@ -26,6 +26,10 @@ class TROAttribute(TROVModel):
     # The @ids of the TRS capabilities and performance attributes that
     # warrant the claim; TROV requires at least one.
     warranted_by_ids: list[str]
+    # Values of trov:warrantedBy in a loaded declaration that are not
+    # references -- a bare string, say.  Kept so that save() reports them
+    # rather than dropping them unseen.
+    unreadable_warrants: list[Any] = field(default_factory=list)
 
     # ------------------------------------------------------------------
     # JSON-LD serialisation
@@ -33,6 +37,7 @@ class TROAttribute(TROVModel):
 
     def to_jsonld(self) -> dict[str, Any]:
         warrants = [{"@id": warrant} for warrant in self.warranted_by_ids]
+        warrants += self.unreadable_warrants
         return {
             "@id": self.attribute_id,
             "@type": self.attribute_type,
@@ -45,16 +50,23 @@ class TROAttribute(TROVModel):
 
         Args:
             data: Dict with ``@id``, ``@type``, ``trov:warrantedBy``.  The
-                warrant is one reference or a list of them.
+                warrant is one reference or a list of them.  A missing one,
+                or one that is not a reference, loads, and is reported when
+                the TRO is saved.
 
         Returns:
             :class:`TROAttribute` instance.
         """
-        warrants = data["trov:warrantedBy"]
+        warrants = data.get("trov:warrantedBy", [])
         if not isinstance(warrants, list):
             warrants = [warrants]
+
+        def is_reference(value: Any) -> bool:
+            return isinstance(value, dict) and isinstance(value.get("@id"), str)
+
         return cls(
             attribute_id=data["@id"],
             attribute_type=data["@type"],
-            warranted_by_ids=[ref["@id"] for ref in warrants],
+            warranted_by_ids=[ref["@id"] for ref in warrants if is_reference(ref)],
+            unreadable_warrants=[w for w in warrants if not is_reference(w)],
         )

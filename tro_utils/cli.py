@@ -1064,21 +1064,24 @@ def attribute_add(ctx, attribute_type, warranted_by):
     ctx = ctx.parent.parent
     # An attribute is warranted by what the declaration already records, so
     # it is never the start of a new one.
-    tro = _load_existing_tro(
-        ctx.params.get("declaration"),
-        extra_context=ctx.params.get("extra_context") or None,
-    )
     try:
+        tro = _load_existing_tro(
+            ctx.params.get("declaration"),
+            extra_context=ctx.params.get("extra_context") or None,
+        )
         tro.add_attribute(attribute_type, warranted_by=list(warranted_by) or None)
         tro.save()
-    except ValueError as err:
+    except (RuntimeError, ValueError) as err:
         raise click.ClickException(str(err)) from err
 
 
 @attribute.command(name="list", help="List the attributes recorded for the TRO")
 @click.pass_context
 def list_attribute(ctx):
-    tro = _load_existing_tro(ctx.parent.parent.params.get("declaration"))
+    try:
+        tro = _load_existing_tro(ctx.parent.parent.params.get("declaration"))
+    except RuntimeError as err:
+        raise click.ClickException(str(err)) from err
     for a in tro.list_attributes():
         warrants = ", ".join(w["@id"] for w in a["trov:warrantedBy"])
         print(

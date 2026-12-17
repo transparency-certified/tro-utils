@@ -21,15 +21,16 @@ TROV_NAMESPACE = trov_namespace(str(TROV_VOCABULARY_VERSION))
 _TROV_NAMESPACE_ROOT = "https://w3id.org/trace/trov/"
 
 
-def compact_trov_types(value: Any) -> Any:
-    """Return *value* with each term of :data:`TROV_NAMESPACE` written as a
-    full IRI rewritten as its ``trov:`` name.
+def compact_trov(value: Any) -> Any:
+    """Return *value* with each IRI in :data:`TROV_NAMESPACE` written as its
+    ``trov:`` compact IRI.
 
-    Both name the same term; the ``trov:`` name is the one the enums list, so
-    a type is compared with them once compacted.
+    Both forms name the same resource, so any comparison of TROV terms or of
+    identifiers -- types, capability ``@id`` values, warrants -- compares them
+    compacted; the ``trov:`` form is also the one the enums list.
 
     Args:
-        value: An ``@type``: one type, or a list of them.
+        value: An IRI, or a list of them.
 
     Returns:
         *value* in the same shape, its TROV 0.2 IRIs compacted.
@@ -48,7 +49,7 @@ def compact_trov_types(value: Any) -> Any:
 def format_types(value: Any) -> str:
     """Return an ``@type`` for display: TROV 0.2 terms as their ``trov:``
     names, several types separated by commas."""
-    types = compact_trov_types(value)
+    types = compact_trov(value)
     return ", ".join(types) if isinstance(types, list) else str(types)
 
 
@@ -73,7 +74,7 @@ def validate_trov_types(value: Any, defined: Any, role: str) -> None:
     for type_ in value if isinstance(value, list) else [value]:
         if not isinstance(type_, str):
             continue
-        compact = compact_trov_types(type_)
+        compact = compact_trov(type_)
         if not compact.startswith(("trov:", _TROV_NAMESPACE_ROOT)):
             continue
         if compact not in defined:

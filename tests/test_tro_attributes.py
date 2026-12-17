@@ -392,3 +392,169 @@ class TestAttributeCommandReviewFixes:
             f"| trov:CodeIncludedInTROPackage, ex:Claim | {CODE_CAP} |"
             in report.read_text()
         )
+
+
+TROV = "https://w3id.org/trace/trov/0.2#"
+
+
+class TestTrovIriReferences:
+    def test_profile_capability_without_id_is_named_by_trov_name(self):
+        """However its type is written, the capability keeps the id earlier
+        declarations gave it, and -w names it the way the help suggests."""
+        cap = TRSCapability.from_profile_entry(
+            {"@type": TROV + "CanEnsureCodeIncludedInTROPackage"}
+        )
+        assert cap.capability_id == "trov:CanEnsureCodeIncludedInTROPackage"
+
+        tro = _make_tro()
+        tro.trs.capabilities[0] = cap
+        attr = tro.add_attribute(
+            TROAttributeType.CODE_INCLUDED,
+            warranted_by="trov:CanEnsureCodeIncludedInTROPackage",
+        )
+        assert attr.warranted_by_ids == ["trov:CanEnsureCodeIncludedInTROPackage"]
+
+    @pytest.mark.parametrize(
+        "capability_id, warrant",
+        [
+            (
+                TROV + "CanEnsureCodeIncludedInTROPackage",
+                "trov:CanEnsureCodeIncludedInTROPackage",
+            ),
+            (
+                "trov:CanEnsureCodeIncludedInTROPackage",
+                TROV + "CanEnsureCodeIncludedInTROPackage",
+            ),
+        ],
+    )
+    def test_warrant_in_either_form_names_the_capability(
+        self, tmp_path, capability_id, warrant
+    ):
+        """In JSON-LD both forms are one reference, so a declaration that
+        mixes them is saved."""
+        jld = _make_tro().to_jsonld()
+        graph = jld["@graph"][0]
+        graph["trov:wasAssembledBy"]["trov:hasCapability"][0]["@id"] = capability_id
+        graph["trov:hasAttribute"] = [
+            {
+                "@id": "tro/attribute/0",
+                "@type": "trov:CodeIncludedInTROPackage",
+                "trov:warrantedBy": {"@id": warrant},
+            }
+        ]
+        TransparentResearchObject.from_jsonld(jld).save(tmp_path / "tro.jsonld")
+
+    def test_one_warrant_in_two_forms_is_recorded_once(self):
+        tro = _make_tro()
+        tro.trs.capabilities[0].capability_id = "trov:CanEnsureCodeIncludedInTROPackage"
+
+        attr = tro.add_attribute(
+            TROAttributeType.CODE_INCLUDED,
+            warranted_by=[
+                "trov:CanEnsureCodeIncludedInTROPackage",
+                TROV + "CanEnsureCodeIncludedInTROPackage",
+            ],
+        )
+
+        assert attr.warranted_by_ids == ["trov:CanEnsureCodeIncludedInTROPackage"]
+
+
+class TestMalformedWarrants:
+    @pytest.mark.parametrize(
+        "attribute, message",
+        [
+            ({}, "at least one warrant"),
+            ({"trov:warrantedBy": CODE_CAP}, "is not a reference"),
+            (
+                {"trov:warrantedBy": [{"@id": CODE_CAP}, "trp/0/attribute/0"]},
+                "is not a reference",
+            ),
+        ],
+    )
+    def test_load_then_report_on_save(self, tmp_path, attribute, message):
+        """Loaded, not crashed on, and reported when saving -- a bare string
+        is a literal in JSON-LD, not a reference."""
+        jld = _make_tro().to_jsonld()
+        jld["@graph"][0]["trov:hasAttribute"] = [
+            {
+                "@id": "tro/attribute/0",
+                "@type": "trov:CodeIncludedInTROPackage",
+                **attribute,
+            }
+        ]
+
+        tro = TransparentResearchObject.from_jsonld(jld)
+
+        with pytest.raises(ValueError, match=f"tro/attribute/0: .*{message}"):
+            tro.save(tmp_path / "tro.jsonld")
+
+    def test_unreadable_warrant_is_kept_in_the_jsonld(self):
+        jld = _make_tro().to_jsonld()
+        jld["@graph"][0]["trov:hasAttribute"] = [
+            {
+                "@id": "tro/attribute/0",
+                "@type": "trov:CodeIncludedInTROPackage",
+                "trov:warrantedBy": CODE_CAP,
+            }
+        ]
+
+        out = TransparentResearchObject.from_jsonld(jld).to_jsonld()
+
+        assert out["@graph"][0]["trov:hasAttribute"][0]["trov:warrantedBy"] == CODE_CAP
+
+
+class TestAttributeCommandErrors:
+    @pytest.mark.parametrize(
+        "command", [["add", "trov:CodeIncludedInTROPackage"], ["list"]]
+    )
+    def test_unreadable_declaration(self, declaration, command):
+        data = json.loads(declaration.read_text())
+        data["@context"]["trov"] = "https://w3id.org/trace/trov/0.1#"
+        data["@graph"][0]["trov:vocabularyVersion"] = "0.1"
+        declaration.write_text(json.dumps(data))
+
+        result = CliRunner().invoke(
+            cli, ["--declaration", str(declaration), "attribute", *command]
+        )
+
+        assert result.exit_code == 1
+        assert "tro-utils < 0.8.0" in result.output
+        assert isinstance(result.exception, SystemExit)
+
+
+def test_report_capabilities_show_trov_names(tmp_path):
+    import pathlib
+
+    import tro_utils
+
+    workspace = tmp_path / "w"
+    workspace.mkdir()
+    (workspace / "main.py").write_text("print(1)")
+    profile = tmp_path / "trs.jsonld"
+    profile.write_text(
+        json.dumps(
+            {
+                "@id": TRS_ID,
+                "trov:hasCapability": [
+                    {
+                        "@id": CODE_CAP,
+                        "@type": [
+                            TROV + "CanEnsureCodeIncludedInTROPackage",
+                            "ex:Archive",
+                        ],
+                    }
+                ],
+            }
+        )
+    )
+    tro = TRO(filepath=str(tmp_path / "tro.jsonld"), profile=str(profile))
+    tro.add_arrangement(str(workspace), comment="snap")
+    template = pathlib.Path(tro_utils.__file__).parent / "default.jinja2"
+    report = tmp_path / "report.md"
+
+    tro.generate_report(str(template), str(report))
+
+    assert (
+        f"| trov:CanEnsureCodeIncludedInTROPackage, ex:Archive | {CODE_CAP} |"
+        in report.read_text()
+    )
