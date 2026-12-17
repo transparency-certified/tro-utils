@@ -178,7 +178,8 @@ class TestProfile:
 
     def test_custom_typed_capability_needs_an_id(self):
         with pytest.raises(
-            ValueError, match="'mytrs:CanProvideAuditLogging' needs an @id"
+            ValueError,
+            match="needs an @id.*the 'mytrs:CanProvideAuditLogging' capability",
         ):
             TrustedResearchSystem.from_profile(
                 {
@@ -384,19 +385,14 @@ class TestAddPerformance:
         ):
             _add(_make_tro(), ("trov:InternetIsolation", AUDIT_CAP))
 
-    def test_warrant_is_recorded_as_the_capability_id(self):
-        profile = {
-            **PROFILE,
-            "trov:hasCapability": [
-                {"@type": "trov:CanProvideInternetIsolation"},
-                {"@id": AUDIT_CAP, "@type": "mytrs:CanProvideAuditLogging"},
-            ],
-        }
-        perf = _add(
-            _make_tro(profile),
-            (TRPAttribute.NET_ISOLATION, TROV + "CanProvideInternetIsolation"),
-        )
-        assert perf.attributes[0].warranted_by_id == "trov:CanProvideInternetIsolation"
+    @pytest.mark.parametrize(
+        "warrant",
+        ["trov:CanProvideInternetIsolation", TROV + "CanProvideInternetIsolation"],
+    )
+    def test_warrant_naming_the_trov_class_is_refused(self, warrant):
+        """The capability is named by its own URL, not by its type."""
+        with pytest.raises(ValueError, match="is not a capability of the TRS"):
+            _add(_make_tro(), (TRPAttribute.NET_ISOLATION, warrant))
 
     def test_undefined_trov_type_is_still_refused(self):
         with pytest.raises(ValueError, match="not a performance attribute type; TROV"):

@@ -41,11 +41,11 @@ def trs_profile(tmp_path_factory):
         "rdfs:comment": "Test TRS for CLI testing",
         "trov:hasCapability": [
             {
-                "@id": "trov:CanRecordInternetAccess",
+                "@id": "https://trs.example.org/capability/internet-access-recording",
                 "@type": "trov:CanRecordInternetAccess",
             },
             {
-                "@id": "trov:CanProvideInternetIsolation",
+                "@id": "https://trs.example.org/capability/internet-isolation",
                 "@type": "trov:CanProvideInternetIsolation",
             },
         ],

@@ -12,7 +12,8 @@ class TestTRSCapability:
 
     def test_to_from_jsonld(self):
         cap = TRSCapability(
-            "trov:CanProvideInternetIsolation", "trov:CanProvideInternetIsolation"
+            "https://example.org/trs/capability/isolation",
+            "trov:CanProvideInternetIsolation",
         )
         jld = cap.to_jsonld()
         restored = TRSCapability.from_jsonld(jld)
@@ -53,7 +54,7 @@ class TestTrustedResearchSystem:
             },
             "trov:hasCapability": [
                 {
-                    "@id": "trov:CanProvideInternetIsolation",
+                    "@id": "https://example.org/trs/capability/isolation",
                     "@type": "trov:CanProvideInternetIsolation",
                 }
             ],
@@ -92,7 +93,7 @@ class TestTrustedResearchSystem:
             description="desc",
             capabilities=[
                 TRSCapability(
-                    "trov:CanProvideInternetIsolation",
+                    "https://example.org/trs/capability/isolation",
                     "trov:CanProvideInternetIsolation",
                 )
             ],
@@ -180,7 +181,8 @@ class TestProfileCapabilityTypes:
 
 TROV = "https://w3id.org/trace/trov/0.2#"
 TROV_0_1 = "https://w3id.org/trace/trov/0.1#"
-ISOLATION = {"@type": "trov:CanProvideInternetIsolation"}
+ISOLATION_ID = "https://trs.example.org/capability/internet-isolation"
+ISOLATION = {"@id": ISOLATION_ID, "@type": "trov:CanProvideInternetIsolation"}
 RUN = {"@id": "https://trs.example.org/run"}
 
 
@@ -286,12 +288,7 @@ class TestTROVKeySpellings:
 
         written = trs.to_jsonld()
 
-        assert written["trov:hasCapability"] == [
-            {
-                "@id": "trov:CanProvideInternetIsolation",
-                "@type": "trov:CanProvideInternetIsolation",
-            }
-        ]
+        assert written["trov:hasCapability"] == [ISOLATION]
         assert "trov:hasOperatingProcedure" not in written
 
     def test_capability_given_twice_reported_before_warrants(self, tmp_path):
@@ -360,6 +357,48 @@ class TestTROVKeySpellings:
         with pytest.raises(ValueError, match="must be an absolute IRI"):
             loaded.save(tmp_path / "tro.jsonld")
 
+    def test_capability_id_shared_by_two_types_is_refused(self):
+        with pytest.raises(
+            ValueError,
+            match="declares capability 'https://trs.example.org/cap' more than once",
+        ):
+            TrustedResearchSystem.from_profile(
+                {
+                    "@id": "https://trs.example.org/",
+                    "trov:hasCapability": [
+                        {
+                            "@id": "https://trs.example.org/cap",
+                            "@type": "trov:CanExcludeInputs",
+                        },
+                        {
+                            "@id": "https://trs.example.org/cap",
+                            "@type": "trov:CanEnsureCodeIncludedInTROPackage",
+                        },
+                    ],
+                }
+            )
+
+    def test_capability_id_shared_by_two_types_loads_but_is_not_saved(self, tmp_path):
+        from tro_utils.models import TransparentResearchObject
+
+        tro = TransparentResearchObject(
+            trs=TrustedResearchSystem(trs_id="https://trs.example.org/")
+        )
+        data = tro.to_jsonld()
+        data["@graph"][0]["trov:wasAssembledBy"]["trov:hasCapability"] = [
+            {"@id": "https://trs.example.org/cap", "@type": "trov:CanExcludeInputs"},
+            {
+                "@id": "https://trs.example.org/cap",
+                "@type": "trov:CanEnsureCodeIncludedInTROPackage",
+            },
+        ]
+
+        loaded = TransparentResearchObject.from_jsonld(data)
+
+        assert len(loaded.trs.capabilities) == 2
+        with pytest.raises(ValueError, match="more than once"):
+            loaded.save(tmp_path / "tro.jsonld")
+
     def test_capability_given_twice_reported_by_add_attribute(self):
         from tro_utils.models import TransparentResearchObject
 
@@ -368,7 +407,10 @@ class TestTROVKeySpellings:
                 {
                     "@id": "https://trs.example.org/",
                     "trov:hasCapability": [
-                        {"@type": "trov:CanEnsureCodeIncludedInTROPackage"}
+                        {
+                            "@id": "https://trs.example.org/capability/code",
+                            "@type": "trov:CanEnsureCodeIncludedInTROPackage",
+                        }
                     ],
                 }
             )

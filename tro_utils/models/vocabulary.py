@@ -25,9 +25,10 @@ def compact_trov(value: Any) -> Any:
     """Return *value*, an IRI, as a ``trov:`` compact IRI if it is in
     :data:`TROV_NAMESPACE`, and unchanged otherwise.
 
-    Both forms name the same resource, so any comparison of TROV terms or of
-    identifiers -- types, capability ``@id`` values, warrants -- compares them
-    compacted; the ``trov:`` form is also the one the enums list.
+    Both forms name the same resource, so any comparison of TROV terms, such
+    as types, compares them compacted; the ``trov:`` form is also the one the
+    enums list.  Identifiers need not be: a capability, procedure or custom
+    term ``@id`` is never a TROV term.
     """
     if isinstance(value, str) and value.startswith(TROV_NAMESPACE):
         return "trov:" + value[len(TROV_NAMESPACE) :]

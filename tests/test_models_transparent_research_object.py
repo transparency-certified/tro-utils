@@ -156,7 +156,7 @@ class TestTransparentResearchObject:
         if where == "capability":
             graph["trov:wasAssembledBy"]["trov:hasCapability"] = [
                 {
-                    "@id": "trov:CanDetectInternetAccess",
+                    "@id": "https://trs.example.org/capability/detection",
                     "@type": "trov:CanDetectInternetAccess",
                 }
             ]
@@ -169,7 +169,9 @@ class TestTransparentResearchObject:
                         {
                             "@id": "trp/0/attribute/0",
                             "@type": "trov:InputsExcluded",
-                            "trov:warrantedBy": {"@id": "trov:CanExcludeInputs"},
+                            "trov:warrantedBy": {
+                                "@id": "https://trs.example.org/capability/excl"
+                            },
                         }
                     ],
                 }
@@ -207,7 +209,9 @@ class TestTransparentResearchObject:
                     {
                         "@id": "trp/0/attribute/0",
                         "@type": attribute_type,
-                        "trov:warrantedBy": {"@id": "trov:CanExcludeInputs"},
+                        "trov:warrantedBy": {
+                            "@id": "https://trs.example.org/capability/excl"
+                        },
                     }
                 ],
             }
@@ -386,7 +390,7 @@ class TestTransparentResearchObject:
                 trs_id="https://example.org/trs",
                 capabilities=[
                     TRSCapability(
-                        "trov:CanProvideInternetIsolation",
+                        "https://example.org/trs/capability/isolation",
                         "trov:CanProvideInternetIsolation",
                     )
                 ],

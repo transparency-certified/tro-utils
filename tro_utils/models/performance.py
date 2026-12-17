@@ -6,6 +6,7 @@ import datetime
 from dataclasses import dataclass, field
 from typing import Any
 
+from .trs import EXAMPLE_CAPABILITY_ID
 from .vocabulary import (
     as_list,
     null_trov_keys,
@@ -89,7 +90,7 @@ class PerformanceAttribute(TROVModel):
         return (
             f"{self.attribute_id}: trov:warrantedBy value "
             f"{self.unreadable_warrant!r} is not one reference, such as "
-            f'{{"@id": "trov:CanProvideInternetIsolation"}}'
+            f'{{"@id": "{EXAMPLE_CAPABILITY_ID}"}}'
         )
 
     def to_jsonld(self) -> dict[str, Any]:

@@ -13,7 +13,7 @@ import pytest
 from tro_utils.models import TransparentResearchObject, TrustedResearchSystem
 from tro_utils.models.trs import (
     UNIDENTIFIED_TRS_ID,
-    is_conforming_capability_id,
+    is_conforming_trs_owned_id,
     is_conforming_trs_id,
     validate_capability_id,
     validate_trs_id,
@@ -240,42 +240,75 @@ class TestCapabilityIdentity:
     the TRS, and the TRS outlives any one declaration. A relative id like
     ``trs/capability/1`` resolves against whichever document contains it, so
     two declarations naming it would strictly be naming two different things.
-    Unlike a TRS ``@id``, the ``trov`` prefix is allowed here: a capability's
-    usual identifier is its own vocabulary term.
+    Nor may it be a TROV term: ``trov:CanRecordInternetAccess`` names the
+    class, and a capability with that ``@id`` would be one node with it.
     """
 
     @pytest.mark.parametrize(
         "value",
         [
-            "trov:CanRecordInternetAccess",  # the usual form
-            "trov:CanProvideInternetIsolation",
-            "https://example.org/trs/capability/1",
+            "https://example.org/trs/capability/1",  # the usual form
             "ex:capability/1",
         ],
     )
     def test_conforming(self, value):
-        assert is_conforming_capability_id(value)
+        assert is_conforming_trs_owned_id(value)
         assert validate_capability_id(value) == value
 
     @pytest.mark.parametrize(
         "value",
-        ["trs/capability/1", "trs/cap/0", "capability/1", "", "_:b0", None, 7],
+        [
+            "trs/capability/1",
+            "trs/cap/0",
+            "capability/1",
+            "",
+            "_:b0",
+            None,
+            7,
+            "trov:CanRecordInternetAccess",
+            "https://w3id.org/trace/trov/0.2#CanRecordInternetAccess",
+            "https://w3id.org/trace/trov/0.1#CanRecordInternetAccess",
+            "trov:something-else",
+        ],
     )
     def test_non_conforming(self, value):
-        assert not is_conforming_capability_id(value)
-        with pytest.raises(ValueError, match="absolute IRI or a compact IRI"):
+        assert not is_conforming_trs_owned_id(value)
+        with pytest.raises(ValueError, match="must be an absolute IRI"):
             validate_capability_id(value)
 
-    def test_trov_prefix_allowed_unlike_trs_id(self):
-        """The one place the two rules differ."""
-        assert is_conforming_capability_id("trov:CanRecordInternetAccess")
+    def test_trov_term_is_refused_like_trs_id(self):
+        assert not is_conforming_trs_owned_id("trov:CanRecordInternetAccess")
         assert not is_conforming_trs_id("trov:CanRecordInternetAccess")
 
-    def test_profile_entry_derives_id_from_type(self):
-        trs = TrustedResearchSystem.from_profile(
-            {"trov:hasCapability": [{"@type": "trov:CanRecordInternetAccess"}]}
-        )
-        assert trs.capabilities[0].capability_id == "trov:CanRecordInternetAccess"
+    @pytest.mark.parametrize(
+        "type_",
+        [
+            "trov:CanRecordInternetAccess",
+            "https://w3id.org/trace/trov/0.2#CanRecordInternetAccess",
+        ],
+    )
+    def test_profile_entry_needs_an_id(self, type_):
+        """tro-utils mints no id: named by its type, the capability would
+        be one node with the TROV class."""
+        with pytest.raises(
+            ValueError, match=f"needs an @id.*the {type_!r} capability has none"
+        ):
+            TrustedResearchSystem.from_profile(
+                {"trov:hasCapability": [{"@type": type_}]}
+            )
+
+    def test_profile_entry_rejects_its_type_as_id(self):
+        with pytest.raises(ValueError, match="names the vocabulary's class"):
+            TrustedResearchSystem.from_profile(
+                {
+                    "trov:hasCapability": [
+                        {
+                            "@id": "trov:CanRecordInternetAccess",
+                            "@type": "trov:CanRecordInternetAccess",
+                        }
+                    ]
+                }
+            )
 
     def test_profile_entry_honours_a_conforming_id(self):
         trs = TrustedResearchSystem.from_profile(
@@ -305,8 +338,8 @@ class TestCapabilityIdentity:
                 }
             )
 
-    def test_error_suggests_omitting_the_id(self):
-        with pytest.raises(ValueError, match="Omit @id"):
+    def test_error_suggests_a_url(self):
+        with pytest.raises(ValueError, match="such as 'https://trs.example.org/"):
             validate_capability_id("trs/capability/1")
 
 
@@ -322,7 +355,7 @@ class TestWarrantedByReferences:
         workspace.mkdir()
         (workspace / "main.py").write_text("print(1)")
         capability = TRSCapability(
-            capability_id or "trov:CanProvideInternetIsolation",
+            capability_id or "https://example.org/trs/capability/isolation",
             "trov:CanProvideInternetIsolation",
         )
         tro = TransparentResearchObject(
@@ -345,8 +378,8 @@ class TestWarrantedByReferences:
             "trov:hasPerformanceAttribute"
         ][0]
         warrant = attribute["trov:warrantedBy"]["@id"]
-        assert warrant == "trov:CanProvideInternetIsolation"
-        assert is_conforming_capability_id(warrant)
+        assert warrant == "https://example.org/trs/capability/isolation"
+        assert is_conforming_trs_owned_id(warrant)
 
     def test_warrant_points_at_a_declared_capability(self, tmp_path):
         """No dangling reference: the warrant names a capability the TRS has."""

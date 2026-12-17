@@ -19,6 +19,8 @@ from tro_utils.tro_utils import TRO
 TRS_ID = "https://trs.example.org/"
 CODE_CAP = "https://trs.example.org/code-included"
 ISOLATION_CAP = "https://trs.example.org/isolation"
+EXCLUDE_INPUTS_CAP = "https://trs.example.org/exclude-inputs"
+EXCLUDE_OUTPUTS_CAP = "https://trs.example.org/exclude-outputs"
 
 
 def _make_tro():
@@ -413,89 +415,39 @@ class TestAttributeCommandReviewFixes:
 TROV = "https://w3id.org/trace/trov/0.2#"
 
 
-class TestTrovIriReferences:
-    def test_profile_capability_without_id_is_named_by_trov_name(self):
-        """However its type is written, the capability keeps the id earlier
-        declarations gave it, and -w names it the way the help suggests."""
-        cap = TRSCapability.from_profile_entry(
-            {"@type": TROV + "CanEnsureCodeIncludedInTROPackage"}
-        )
-        assert cap.capability_id == "trov:CanEnsureCodeIncludedInTROPackage"
-
-        tro = _make_tro()
-        tro.trs.capabilities[0] = cap
-        attr = tro.add_attribute(
-            TROAttributeType.CODE_INCLUDED,
-            warranted_by="trov:CanEnsureCodeIncludedInTROPackage",
-        )
-        assert attr.warranted_by_ids == ["trov:CanEnsureCodeIncludedInTROPackage"]
+class TestTrovTermCapabilityIds:
+    """A capability named by a TROV term would be one RDF node with the
+    TROV class.  Earlier releases gave profile capabilities such ids; a
+    declaration with one loads, but is not saved."""
 
     @pytest.mark.parametrize(
-        "capability_id, warrant",
+        "capability_id",
         [
-            (
-                TROV + "CanEnsureCodeIncludedInTROPackage",
-                "trov:CanEnsureCodeIncludedInTROPackage",
-            ),
-            (
-                "trov:CanEnsureCodeIncludedInTROPackage",
-                TROV + "CanEnsureCodeIncludedInTROPackage",
-            ),
+            "trov:CanEnsureCodeIncludedInTROPackage",
+            TROV + "CanEnsureCodeIncludedInTROPackage",
         ],
     )
-    def test_warrant_in_either_form_names_the_capability(
-        self, tmp_path, capability_id, warrant
-    ):
-        """In JSON-LD both forms are one reference, so a declaration that
-        mixes them is saved."""
-        jld = _make_tro().to_jsonld()
+    def test_loads_but_is_not_saved(self, tmp_path, capability_id):
+        tro = _make_tro()
+        tro.add_attribute(TROAttributeType.CODE_INCLUDED)
+        jld = tro.to_jsonld()
         graph = jld["@graph"][0]
         graph["trov:wasAssembledBy"]["trov:hasCapability"][0]["@id"] = capability_id
-        graph["trov:hasAttribute"] = [
-            {
-                "@id": "tro/attribute/0",
-                "@type": "trov:CodeIncludedInTROPackage",
-                "trov:warrantedBy": {"@id": warrant},
-            }
-        ]
-        TransparentResearchObject.from_jsonld(jld).save(tmp_path / "tro.jsonld")
+        graph["trov:hasAttribute"][0]["trov:warrantedBy"] = {"@id": capability_id}
 
-    @pytest.mark.parametrize(
-        "capability_id, warrant",
-        [
-            (
-                "trov:CanEnsureCodeIncludedInTROPackage",
-                TROV + "CanEnsureCodeIncludedInTROPackage",
-            ),
-            (
-                TROV + "CanEnsureCodeIncludedInTROPackage",
-                "trov:CanEnsureCodeIncludedInTROPackage",
-            ),
-        ],
-    )
-    def test_warrant_is_recorded_as_the_capability_id(self, capability_id, warrant):
-        """The spec has a reference match the @id of its definition, so the
-        capability's own @id is written, however -w spelled it."""
-        tro = _make_tro()
-        tro.trs.capabilities[0].capability_id = capability_id
+        loaded = TransparentResearchObject.from_jsonld(jld)
 
-        attr = tro.add_attribute(TROAttributeType.CODE_INCLUDED, warranted_by=warrant)
+        with pytest.raises(ValueError, match="names the vocabulary's class"):
+            loaded.save(tmp_path / "tro.jsonld")
 
-        assert attr.warranted_by_ids == [capability_id]
-
-    def test_one_warrant_in_two_forms_is_recorded_once(self):
-        tro = _make_tro()
-        tro.trs.capabilities[0].capability_id = "trov:CanEnsureCodeIncludedInTROPackage"
-
-        attr = tro.add_attribute(
-            TROAttributeType.CODE_INCLUDED,
-            warranted_by=[
-                "trov:CanEnsureCodeIncludedInTROPackage",
-                TROV + "CanEnsureCodeIncludedInTROPackage",
-            ],
-        )
-
-        assert attr.warranted_by_ids == ["trov:CanEnsureCodeIncludedInTROPackage"]
+    def test_warrant_naming_the_class_is_refused(self):
+        """With the capability under its own URL, the TROV class names
+        nothing in the declaration."""
+        with pytest.raises(ValueError, match="neither a capability"):
+            _make_tro().add_attribute(
+                TROAttributeType.CODE_INCLUDED,
+                warranted_by="trov:CanEnsureCodeIncludedInTROPackage",
+            )
 
 
 class TestMalformedWarrants:
@@ -629,18 +581,6 @@ class TestPerformanceAttributeWarrantsOnSave:
         with pytest.raises(ValueError, match=f"trp/0/attribute/0: .*{message}"):
             tro.save(tmp_path / "tro.jsonld")
 
-    def test_save_accepts_the_paired_capability_in_either_form(self, tmp_path):
-        jld = self._jsonld_with_warrant(ISOLATION_CAP)
-        graph = jld["@graph"][0]
-        graph["trov:wasAssembledBy"]["trov:hasCapability"][1][
-            "@id"
-        ] = "trov:CanProvideInternetIsolation"
-        graph["trov:hasPerformance"][0]["trov:hasPerformanceAttribute"][0][
-            "trov:warrantedBy"
-        ] = {"@id": TROV + "CanProvideInternetIsolation"}
-
-        TransparentResearchObject.from_jsonld(jld).save(tmp_path / "tro.jsonld")
-
     def test_save_accepts_custom_type_warranted_by_any_capability(self, tmp_path):
         jld = self._jsonld_with_warrant(CODE_CAP)
         jld["@graph"][0]["trov:hasPerformance"][0]["trov:hasPerformanceAttribute"][0][
@@ -660,8 +600,8 @@ class TestWarrantsAlongsideTheFittingOne:
     def _tro(self):
         tro = _make_tro()
         tro.trs.capabilities += [
-            TRSCapability("trov:CanExcludeInputs", "trov:CanExcludeInputs"),
-            TRSCapability("trov:CanExcludeOutputs", "trov:CanExcludeOutputs"),
+            TRSCapability(EXCLUDE_INPUTS_CAP, "trov:CanExcludeInputs"),
+            TRSCapability(EXCLUDE_OUTPUTS_CAP, "trov:CanExcludeOutputs"),
             TRSCapability("https://trs.example.org/archive", "ex:CanArchive"),
         ]
         tro.trs.custom_terms = [
@@ -679,15 +619,15 @@ class TestWarrantsAlongsideTheFittingOne:
     def test_outside_or_custom_extra_is_allowed(self, extra):
         attr = self._tro().add_attribute(
             TROAttributeType.EXCLUDE_INPUT,
-            warranted_by=["trov:CanExcludeInputs", extra],
+            warranted_by=[EXCLUDE_INPUTS_CAP, extra],
         )
-        assert attr.warranted_by_ids == ["trov:CanExcludeInputs", extra]
+        assert attr.warranted_by_ids == [EXCLUDE_INPUTS_CAP, extra]
 
     def test_capability_of_another_trov_type_is_refused(self):
-        with pytest.raises(ValueError, match="'trov:CanExcludeOutputs' is not a"):
+        with pytest.raises(ValueError, match=f"'{EXCLUDE_OUTPUTS_CAP}' is not a"):
             self._tro().add_attribute(
                 TROAttributeType.EXCLUDE_INPUT,
-                warranted_by=["trov:CanExcludeInputs", "trov:CanExcludeOutputs"],
+                warranted_by=[EXCLUDE_INPUTS_CAP, EXCLUDE_OUTPUTS_CAP],
             )
 
     @pytest.mark.parametrize(
@@ -735,18 +675,18 @@ class TestWarrantsAlongsideTheFittingOne:
         with pytest.raises(ValueError, match="neither a capability"):
             self._tro().add_attribute(
                 TROAttributeType.EXCLUDE_INPUT,
-                warranted_by=["trov:CanExcludeInputs", extra],
+                warranted_by=[EXCLUDE_INPUTS_CAP, extra],
             )
 
     def test_same_rules_on_save(self, tmp_path):
         tro = self._tro()
         tro.add_attribute(
             TROAttributeType.EXCLUDE_INPUT,
-            warranted_by=["trov:CanExcludeInputs", "https://example.com/x"],
+            warranted_by=[EXCLUDE_INPUTS_CAP, "https://example.com/x"],
         )
         tro.save(tmp_path / "tro.jsonld")
 
-        tro.attributes[0].warranted_by_ids.append("trov:CanExcludeOutputs")
+        tro.attributes[0].warranted_by_ids.append(EXCLUDE_OUTPUTS_CAP)
         with pytest.raises(ValueError, match="tro/attribute/0: .*is not a"):
             tro.save(tmp_path / "tro.jsonld")
 

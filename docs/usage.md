@@ -51,16 +51,23 @@ the same identifier in every declaration that mentions it:
     "schema:name": "Some Operator"
   },
   "trov:hasCapability": [
-    { "@type": "trov:CanProvideInternetIsolation" }
+    {
+      "@id": "https://wholetale.org/capability/internet-isolation",
+      "@type": "trov:CanProvideInternetIsolation"
+    }
   ]
 }
 ```
 
 A capability is identified by the `@id` of its `trov:hasCapability` entry, and
 that is what `trov:warrantedBy` points at from every performance attribute
-claiming it. It must be a compact or absolute IRI; omitting `@id`, as above,
-uses the capability's own term, which is the usual identifier for it. A
-relative id such as `trs/capability/1` is rejected.
+claiming it. The capability belongs to the TRS and is shared across TROs, so
+its `@id` is required, and must be a full URL the TRS controls, as above, or a
+compact IRI that expands to one. It must not be a TROV term, such as
+`trov:CanProvideInternetIsolation`: that names the vocabulary's class, and a
+capability with it as its `@id` would be the same RDF node as the class. A
+relative id such as `trs/capability/1` is rejected too, as is an `@id` two
+capabilities share: in RDF they would be one node of both types.
 
 The TRS is a `schema:Organization`, so schema.org properties describe it.
 `schema:name` and `schema:description` map onto typed fields; every other key,
@@ -119,8 +126,8 @@ its `rdfs:subClassOf` one reference to one of those two classes; no two entries
 may share an `@id`. A type is matched against the entries as written, so
 `mytrs:CanProvideAuditLogging` does not declare the same type written in full.
 Map the prefix with the global `--extra-context mytrs=https://example.org/mytrs#`.
-A capability of a custom type needs its own `@id`: named by its type, it would
-be the same node as the type's entry here.
+Every capability needs its own `@id`, a custom-typed one included: named by its
+type, it would be the same node as the type's entry here.
 A profile with an undeclared custom capability type is refused when it loads,
 and a declaration with an undeclared custom capability or performance attribute
 type loads but cannot be saved. TRO attribute types stay TROV's own: the
@@ -343,8 +350,7 @@ One of the warrants must be the one TROV names. Others may stand alongside it wh
 says nothing about them — a resource outside the declaration named by an absolute IRI,
 or a capability or performance attribute of the TRS's own type — but a warrant TROV rules
 out, such as a `trov:CanExcludeOutputs` capability for `trov:InputsExcluded`, is refused.
-Each warrant is recorded as the `@id` of what it names in the declaration, however it was
-written.
+Each warrant is recorded as given, and must match the `@id` of what it names exactly.
 
 ```bash
 tro-utils --declaration my.jsonld attribute add trov:CodeIncludedInTROPackage
