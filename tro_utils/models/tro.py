@@ -280,8 +280,9 @@ class TransparentResearchObject(TROVModel):
         Raises:
             ValueError: If the TRS ``@id``, a capability ``@id``, or a
                 performance attribute's ``trov:warrantedBy`` does not conform,
-                if a capability or attribute has a ``trov:`` type TROV does
-                not define for it, if a capability or performance attribute
+                if a capability has a key other than ``@id`` and ``@type``
+                that it cannot carry, if a capability or attribute has a
+                ``trov:`` type TROV does not define for it, if a capability or performance attribute
                 has a type of the TRS's own that the TRS does not declare
                 under ``trov:customTerm``, or a custom term does not
                 conform, if an operating procedure does not
@@ -330,6 +331,9 @@ class TransparentResearchObject(TROVModel):
                 capability.capability_id,
                 f"capability @id for {capability.capability_type!r}",
             )
+            problem = capability.extra_fields_problem()
+            if problem is not None:
+                raise ValueError(problem)
         duplicate = duplicate_capability_id(self.trs.capabilities)
         if duplicate is not None:
             raise ValueError(

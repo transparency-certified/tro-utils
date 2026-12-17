@@ -184,6 +184,9 @@ allow:
   `rdfs:label`, or an `rdfs:seeAlso` link to the TRS's documentation of
   the capability) without a word: from a profile, and from a loaded
   declaration when it was saved again. Such keys are now written as given.
+  A key that would change what the capability is, or say something about
+  another node, is refused instead: a JSON-LD keyword such as `@context`,
+  `rdf:type`, or a TROV term.
 - **A capability or performance attribute of a type of the TRS's own needs
   that type declared under the TRS's `trov:customTerm`**, as the TRACE
   Specification requires: `{"@id": "mytrs:CanProvideAuditLogging",
@@ -310,6 +313,7 @@ allow:
     procedure and custom term `@id`s share.
   - `TRSCapability` gains `extra_fields`, holding a capability's keys other
     than `@id` and `@type`.
+    `TRSCapability.extra_fields_problem()` reports the keys it cannot carry.
 
 ## Upgrading to 0.7.0
 

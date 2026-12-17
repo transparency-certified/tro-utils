@@ -29,6 +29,9 @@ _KNOWN_TRS_KEYS = {
     "schema:description",
 }
 
+# rdf:type in full: a key that is a second way to give a node a type.
+_RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+
 # The TROV properties of a TRS, by their trov: names, and the typed field
 # each is held in.  They are read under their trov: names or in full; see
 # _read_trov_terms().
@@ -646,7 +649,8 @@ class TRSCapability(TROVModel):
     see :func:`is_conforming_trs_owned_id`.  Any other key, such as
     ``rdfs:label`` or an ``rdfs:seeAlso`` link to the TRS's documentation of
     the capability, is kept in :attr:`extra_fields` and written back
-    verbatim.
+    verbatim, unless it would change what the capability is -- see
+    :meth:`extra_fields_problem`.
     """
 
     capability_id: str
@@ -654,6 +658,32 @@ class TRSCapability(TROVModel):
     # use its trov: name (see compact_trov).
     capability_type: str
     extra_fields: dict[str, Any] = field(default_factory=dict)
+
+    def extra_fields_problem(self) -> str | None:
+        """Return what is wrong with the keys in :attr:`extra_fields`, or
+        ``None``.
+
+        They are written into the declaration unchecked, so none may say
+        anything about the capability's identity or type, or about any
+        other node: a JSON-LD keyword such as ``@context`` or ``@reverse``,
+        ``rdf:type``, which would give the capability a second type, and a
+        TROV term, whose meaning tro-utils would not read from there.
+        """
+        refused = [
+            key
+            for key in self.extra_fields
+            if key.startswith("@")
+            or key in ("rdf:type", _RDF_TYPE)
+            or is_trov_term(key)
+        ]
+        if not refused:
+            return None
+        return (
+            f"Capability {self.capability_id!r} has keys it cannot carry: "
+            f"{refused}. A capability is its @id and @type; other keys may "
+            f"describe it, such as rdfs:label or rdfs:seeAlso, but not be a "
+            f"JSON-LD keyword, rdf:type or a TROV term"
+        )
 
     # ------------------------------------------------------------------
     # Convenience constructors
@@ -673,7 +703,8 @@ class TRSCapability(TROVModel):
         Raises:
             ValueError: If the entry has no ``@id``, or one that cannot
                 identify a capability, or has no usable ``@type`` -- among
-                them a ``trov:`` type TROV does not define as a capability.
+                them a ``trov:`` type TROV does not define as a capability
+                -- or has a key :meth:`extra_fields_problem` refuses.
                 A type of the TRS's own is checked against its
                 ``trov:customTerm`` by
                 :meth:`TrustedResearchSystem.from_profile`.
@@ -700,11 +731,15 @@ class TRSCapability(TROVModel):
         capability_id = validate_capability_id(
             data["@id"], "TRS profile capability @id"
         )
-        return cls(
+        capability = cls(
             capability_id=capability_id,
             capability_type=capability_type,
             extra_fields=_capability_extra_fields(data),
         )
+        problem = capability.extra_fields_problem()
+        if problem is not None:
+            raise ValueError(problem)
+        return capability
 
     # ------------------------------------------------------------------
     # JSON-LD serialisation
@@ -726,7 +761,8 @@ class TRSCapability(TROVModel):
         earlier 0.x releases carry a TROV term such as
         ``trov:CanProvideInternetIsolation`` as the ``@id``, older ones a
         relative ``@id``.  So nothing is validated here, and a missing
-        ``@id`` is read as ``None``; ``save()`` reports any of these.
+        ``@id`` is read as ``None``; ``save()`` reports any of these, and
+        an extra key :meth:`extra_fields_problem` refuses.
         :meth:`from_profile_entry` is the checked path.
         """
         return cls(
