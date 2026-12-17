@@ -59,6 +59,9 @@ _CUSTOM_TYPE_SUPERCLASSES = {
 #: Used when a profile identifies the TRS neither by ``@id`` nor by a URL.
 UNIDENTIFIED_TRS_ID = "https://w3id.org/trace/tro-utils#unidentified-trs"
 
+#: The form of capability ``@id`` error messages suggest.
+EXAMPLE_CAPABILITY_ID = "https://trs.example.org/capability/internet-isolation"
+
 # An absolute IRI and a compact IRI share this shape: a scheme/prefix per
 # RFC 3986, a colon, then a non-empty remainder.  What this rules out is a
 # bare relative reference such as "trs" or "trs/capability/1", which resolves
@@ -103,11 +106,12 @@ def is_conforming_trs_id(value: Any) -> bool:
     return prefix is not None and prefix != _RESERVED_PREFIX
 
 
-def is_conforming_capability_id(value: Any) -> bool:
-    """Return whether *value* may identify a TRS capability.
+def is_conforming_trs_owned_id(value: Any) -> bool:
+    """Return whether *value* may identify a capability, operating procedure
+    or custom term of a TRS.
 
-    A capability belongs to the TRS rather than to any one declaration, so it
-    has to be named the same way everywhere: by a full URL, as the TRACE
+    Each belongs to the TRS rather than to any one declaration, so it has
+    to be named the same way everywhere: by a full URL, as the TRACE
     Specification puts it -- an absolute IRI, or a compact IRI, which
     expands to one.  It must not be a TROV term, written under the ``trov``
     prefix or in full: ``trov:CanRecordInternetAccess`` names the class, and
@@ -134,13 +138,13 @@ def validate_capability_id(value: Any, source: str = "capability @id") -> str:
 
     Raises:
         ValueError: If *value* does not conform.  See
-            :func:`is_conforming_capability_id`.
+            :func:`is_conforming_trs_owned_id`.
     """
-    if is_conforming_capability_id(value):
+    if is_conforming_trs_owned_id(value):
         return value
     raise ValueError(
         f"{source} must be an absolute IRI, such as "
-        f"'https://trs.example.org/capability/internet-isolation', or a "
+        f"{EXAMPLE_CAPABILITY_ID!r}, or a "
         f"compact IRI outside the TROV namespace, so that trov:warrantedBy "
         f"refers to the same capability wherever it is mentioned; got "
         f"{value!r}. A relative id such as 'trs/capability/1' resolves "
@@ -189,9 +193,10 @@ def validate_procedure_id(value: Any, source: str = "operating procedure @id") -
         *value*.
 
     Raises:
-        ValueError: If *value* does not conform.
+        ValueError: If *value* does not conform.  See
+            :func:`is_conforming_trs_owned_id`.
     """
-    if is_conforming_trs_id(value) and not is_trov_term(value):
+    if is_conforming_trs_owned_id(value):
         return value
     raise ValueError(
         f"{source} must be an absolute IRI (e.g. "
@@ -565,7 +570,7 @@ class CustomTerm(TROVModel):
         ``custom-term-superclasses-extensible``).
         """
         problems = []
-        if iri_prefix(self.term_id) is None or is_trov_term(self.term_id):
+        if not is_conforming_trs_owned_id(self.term_id):
             problems.append(
                 f"@id must be an absolute IRI or a compact IRI outside the "
                 f"TROV namespace, e.g. 'mytrs:CanProvideAuditLogging'; got "
@@ -638,7 +643,7 @@ class TRSCapability(TROVModel):
 
     The ``@id`` is what ``trov:warrantedBy`` points at from a performance
     attribute, so it has to name the same capability in every declaration --
-    see :func:`is_conforming_capability_id`.
+    see :func:`is_conforming_trs_owned_id`.
     """
 
     capability_id: str
@@ -684,8 +689,7 @@ class TRSCapability(TROVModel):
         if "@id" not in data:
             raise ValueError(
                 f"A TRS profile capability needs an @id, a URL the TRS "
-                f"controls such as "
-                f"'https://trs.example.org/capability/internet-isolation'; "
+                f"controls such as {EXAMPLE_CAPABILITY_ID!r}; "
                 f"the {capability_type!r} capability has none"
             )
         capability_id = validate_capability_id(
@@ -708,10 +712,12 @@ class TRSCapability(TROVModel):
         """Deserialise from a declaration, permissively.
 
         Declarations written before capabilities were named by a conforming
-        IRI carry a relative ``@id``; they have to stay loadable, so nothing
-        is validated here, and a missing ``@id`` is read as ``None``;
-        ``save()`` reports either.  :meth:`from_profile_entry` is the checked
-        path.
+        IRI have to stay loadable, and reportable and verifiable: those from
+        earlier 0.x releases carry a TROV term such as
+        ``trov:CanProvideInternetIsolation`` as the ``@id``, older ones a
+        relative ``@id``.  So nothing is validated here, and a missing
+        ``@id`` is read as ``None``; ``save()`` reports any of these.
+        :meth:`from_profile_entry` is the checked path.
         """
         return cls(
             capability_id=data.get("@id"),

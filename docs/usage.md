@@ -350,8 +350,7 @@ One of the warrants must be the one TROV names. Others may stand alongside it wh
 says nothing about them — a resource outside the declaration named by an absolute IRI,
 or a capability or performance attribute of the TRS's own type — but a warrant TROV rules
 out, such as a `trov:CanExcludeOutputs` capability for `trov:InputsExcluded`, is refused.
-Each warrant is recorded as the `@id` of what it names in the declaration, however it was
-written.
+Each warrant is recorded as given, and must match the `@id` of what it names exactly.
 
 ```bash
 tro-utils --declaration my.jsonld attribute add trov:CodeIncludedInTROPackage

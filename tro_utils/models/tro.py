@@ -27,6 +27,7 @@ from .performance import (
     TrustedResearchPerformance,
 )
 from .trs import (
+    EXAMPLE_CAPABILITY_ID,
     TrustedResearchSystem,
     capability_named_as_custom_term,
     custom_type_problem,
@@ -321,7 +322,7 @@ class TransparentResearchObject(TROVModel):
             raise ValueError(
                 f"trov:hasCapability entry "
                 f"{self.trs.unreadable_capabilities[0]!r} is not a node, such as "
-                f'{{"@id": "https://trs.example.org/capability/internet-isolation", '
+                f'{{"@id": "{EXAMPLE_CAPABILITY_ID}", '
                 f'"@type": "trov:CanProvideInternetIsolation"}}'
             )
         for capability in self.trs.capabilities:
@@ -672,11 +673,9 @@ class TransparentResearchObject(TROVModel):
                 warranting = None
                 capability_ids = [cap.capability_id for cap in self.trs.capabilities]
             if warrant is not None:
-                # Recorded as the capability's own @id, however it was written.
-                by_key = {compact_trov(id_): id_ for id_ in capability_ids}
-                if compact_trov(warrant) not in by_key:
+                if warrant not in capability_ids:
                     if warranting is not None and (
-                        compact_trov(warrant) in self._capabilities_by_id()
+                        warrant in self._capabilities_by_id()
                     ):
                         raise ValueError(
                             f"{warrant!r} is not a {warranting!r} capability, "
@@ -687,7 +686,7 @@ class TransparentResearchObject(TROVModel):
                         f"declares "
                         f"{[cap.capability_id for cap in self.trs.capabilities]}"
                     )
-                capability_ids = [by_key[compact_trov(warrant)]]
+                capability_ids = [warrant]
             performance_attributes.append(
                 PerformanceAttribute(
                     attribute_id=f"{performance_id}/attribute/{i}",
@@ -773,21 +772,8 @@ class TransparentResearchObject(TROVModel):
                 )
         elif isinstance(warranted_by, str):
             warranted_by = [warranted_by]
-        # Each warrant is recorded as the @id of what it names, however it
-        # was written, so a reference matches its definition; one named
-        # twice is recorded once.
-        targets = {
-            compact_trov(target): target
-            for target in [
-                *(cap.capability_id for cap in self.trs.capabilities),
-                *self._performance_attribute_ids(),
-            ]
-        }
-        warranted_by = list(
-            dict.fromkeys(
-                targets.get(compact_trov(warrant), warrant) for warrant in warranted_by
-            )
-        )
+        # One named twice is recorded once.
+        warranted_by = list(dict.fromkeys(warranted_by))
         self._check_attribute_warrants(value, warranted_by)
 
         attribute = TROAttribute(
@@ -904,14 +890,15 @@ class TransparentResearchObject(TROVModel):
         }
 
     def _capabilities_by_id(self) -> dict[str, str]:
-        """Return the type of each TRS capability, by its ``@id``.
+        """Return the type of each TRS capability, ``trov:`` compacted, by
+        its ``@id``.
 
-        A reference names the same node whether it is written as a ``trov:``
-        compact IRI or in full, so ids and types are compacted; look one up
-        with ``compact_trov``.
+        A capability ``@id`` is never a TROV term (see
+        :func:`~tro_utils.models.trs.validate_capability_id`), so it is
+        written one way only and looked up as is.
         """
         return {
-            compact_trov(cap.capability_id): compact_trov(cap.capability_type)
+            cap.capability_id: compact_trov(cap.capability_type)
             for cap in self.trs.capabilities
         }
 
@@ -947,29 +934,28 @@ class TransparentResearchObject(TROVModel):
         warranting = _warranting_capability(type_)
         capabilities = self._capabilities_by_id()
         performance_attributes = {
-            compact_trov(attribute.attribute_id): compact_trov(attribute.attribute_type)
+            attribute.attribute_id: compact_trov(attribute.attribute_type)
             for performance in self.performances
             for attribute in performance.attributes
         }
         fitting = False
         for warrant in warrants:
-            key = compact_trov(warrant)
-            if key in capabilities:
-                if capabilities[key] not in TROVCapability:
+            if warrant in capabilities:
+                if capabilities[warrant] not in TROVCapability:
                     continue
                 if warranting is None:
                     raise ValueError(
                         f"{type_!r} is warranted by performance attributes, "
                         f"not by the capability {warrant!r}"
                     )
-                if capabilities[key] != warranting:
+                if capabilities[warrant] != warranting:
                     raise ValueError(
                         f"{warrant!r} is not a {warranting!r} capability, "
                         f"which is what warrants {type_!r}"
                     )
                 fitting = True
-            elif key in performance_attributes:
-                if performance_attributes[key] not in TRPAttribute:
+            elif warrant in performance_attributes:
+                if performance_attributes[warrant] not in TRPAttribute:
                     continue
                 if warranting is not None:
                     raise ValueError(
@@ -978,7 +964,7 @@ class TransparentResearchObject(TROVModel):
                         f"{warrant!r}"
                     )
                 fitting = True
-            elif iri_prefix(key) is None or is_trov_term(key):
+            elif iri_prefix(warrant) is None or is_trov_term(warrant):
                 raise ValueError(
                     f"{warrant!r} is neither a capability of the TRS nor a "
                     f"performance attribute of this TRO, nor a resource "
@@ -1009,8 +995,7 @@ class TransparentResearchObject(TROVModel):
         for performance in self.performances:
             for attribute in performance.attributes:
                 warrant = attribute.warranted_by_id
-                key = compact_trov(warrant)
-                if key not in capabilities:
+                if warrant not in capabilities:
                     raise ValueError(
                         f"{attribute.attribute_id}: {warrant!r} is not a "
                         f"capability of the TRS"
@@ -1019,7 +1004,7 @@ class TransparentResearchObject(TROVModel):
                 if type_ not in TRPAttribute:
                     continue
                 warranting = TROVCapability.translate(TRPAttribute(type_)).value
-                if capabilities[key] != warranting:
+                if capabilities[warrant] != warranting:
                     raise ValueError(
                         f"{attribute.attribute_id}: {warrant!r} is not a "
                         f"{warranting!r} capability, which is what warrants "

@@ -300,8 +300,9 @@ allow:
     An item of `add_performance`'s `attrs` may be a `(type, capability_id)`
     tuple naming the attribute's warrant.
   - `TRSCapability.from_profile_entry` requires an `@id`, and
-    `is_conforming_capability_id` / `validate_capability_id` refuse a TROV
-    term.
+    `validate_capability_id` refuses a TROV term. `is_conforming_capability_id`
+    is now `is_conforming_trs_owned_id`, the rule capability, operating
+    procedure and custom term `@id`s share.
 
 ## Upgrading to 0.7.0
 

@@ -13,7 +13,7 @@ import pytest
 from tro_utils.models import TransparentResearchObject, TrustedResearchSystem
 from tro_utils.models.trs import (
     UNIDENTIFIED_TRS_ID,
-    is_conforming_capability_id,
+    is_conforming_trs_owned_id,
     is_conforming_trs_id,
     validate_capability_id,
     validate_trs_id,
@@ -252,7 +252,7 @@ class TestCapabilityIdentity:
         ],
     )
     def test_conforming(self, value):
-        assert is_conforming_capability_id(value)
+        assert is_conforming_trs_owned_id(value)
         assert validate_capability_id(value) == value
 
     @pytest.mark.parametrize(
@@ -272,12 +272,12 @@ class TestCapabilityIdentity:
         ],
     )
     def test_non_conforming(self, value):
-        assert not is_conforming_capability_id(value)
+        assert not is_conforming_trs_owned_id(value)
         with pytest.raises(ValueError, match="must be an absolute IRI"):
             validate_capability_id(value)
 
     def test_trov_term_is_refused_like_trs_id(self):
-        assert not is_conforming_capability_id("trov:CanRecordInternetAccess")
+        assert not is_conforming_trs_owned_id("trov:CanRecordInternetAccess")
         assert not is_conforming_trs_id("trov:CanRecordInternetAccess")
 
     @pytest.mark.parametrize(
@@ -379,7 +379,7 @@ class TestWarrantedByReferences:
         ][0]
         warrant = attribute["trov:warrantedBy"]["@id"]
         assert warrant == "https://example.org/trs/capability/isolation"
-        assert is_conforming_capability_id(warrant)
+        assert is_conforming_trs_owned_id(warrant)
 
     def test_warrant_points_at_a_declared_capability(self, tmp_path):
         """No dangling reference: the warrant names a capability the TRS has."""
