@@ -100,6 +100,29 @@ def _parse_arrangement_ref(value: str) -> tuple[str, str | None]:
     return (arrangement_id, path or None)
 
 
+def _parse_attribute(value: str) -> str | tuple[str, str]:
+    """Parse ``TYPE`` or ``TYPE=CAPABILITY_ID`` into what
+    ``add_performance`` takes: the type, or a ``(type, capability_id)`` tuple.
+
+    The value is split at the first ``=``, so a CAPABILITY_ID may contain one.
+
+    Raises:
+        ValueError: If TYPE, or CAPABILITY_ID after an ``=``, is empty.
+    """
+    attribute_type, sep, capability_id = value.partition("=")
+    if not attribute_type or (sep and not capability_id):
+        raise ValueError(f"{value!r} is not TYPE or TYPE=CAPABILITY_ID")
+    return (attribute_type, capability_id) if sep else attribute_type
+
+
+def _parse_attribute_values(ctx, param, value):
+    """Parse ``--attribute`` values with :func:`_parse_attribute`."""
+    try:
+        return [_parse_attribute(v) for v in value]
+    except ValueError as err:
+        raise click.BadParameter(str(err), param=param, ctx=ctx) from err
+
+
 def _parse_extra_context_value(ctx, param, value):
     """Parse ``--extra-context`` values into a JSON-LD context dict.
 
@@ -969,12 +992,18 @@ def generate_report(ctx, template, output):
 @click.option(
     "--attribute",
     "-a",
-    type=click.Choice([cap.value for cap in TRPAttribute]),
+    type=click.STRING,
     required=False,
     multiple=True,
+    callback=_parse_attribute_values,
     help=(
-        "Transparency attribute claimed for the performance; the TRS must "
-        "declare the capability that warrants it. May be repeated."
+        "Transparency attribute claimed for the performance: TYPE or "
+        "TYPE=CAPABILITY_ID, naming the TRS capability that warrants it. "
+        f"TYPE is one TROV defines ({', '.join(TRPAttribute.values)}), "
+        "warranted by default by the TRS capability of the type TROV pairs "
+        "with it, or one the TRS declares under trov:customTerm as a "
+        "subclass of trov:TRPAttributeType, which needs CAPABILITY_ID. "
+        "May be repeated."
     ),
 )
 @click.option(

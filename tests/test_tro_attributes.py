@@ -9,6 +9,7 @@ from click.testing import CliRunner
 from tro_utils import TROAttributeType, TRPAttribute
 from tro_utils.cli import cli
 from tro_utils.models import (
+    CustomTerm,
     TransparentResearchObject,
     TRSCapability,
     TrustedResearchSystem,
@@ -302,11 +303,6 @@ class TestAttributeReviewFixes:
         )
         with pytest.raises(ValueError, match=f"tro/attribute/0: .*{message}"):
             tro.save(tmp_path / "tro.jsonld")
-
-    def test_save_accepts_custom_type_warranted_by_any_capability(self, tmp_path):
-        jld = self._jsonld_with_attribute({"@id": ISOLATION_CAP})
-        jld["@graph"][0]["trov:hasAttribute"][0]["@type"] = "ex:Claim"
-        TransparentResearchObject.from_jsonld(jld).save(tmp_path / "tro.jsonld")
 
     def test_capability_built_with_full_iri_type(self):
         tro = _make_tro()
@@ -650,6 +646,9 @@ class TestPerformanceAttributeWarrantsOnSave:
         jld["@graph"][0]["trov:hasPerformance"][0]["trov:hasPerformanceAttribute"][0][
             "@type"
         ] = "ex:Audited"
+        jld["@graph"][0]["trov:wasAssembledBy"]["trov:customTerm"] = [
+            {"@id": "ex:Audited", "rdfs:subClassOf": {"@id": "trov:TRPAttributeType"}}
+        ]
 
         TransparentResearchObject.from_jsonld(jld).save(tmp_path / "tro.jsonld")
 
@@ -664,6 +663,9 @@ class TestWarrantsAlongsideTheFittingOne:
             TRSCapability("trov:CanExcludeInputs", "trov:CanExcludeInputs"),
             TRSCapability("trov:CanExcludeOutputs", "trov:CanExcludeOutputs"),
             TRSCapability("https://trs.example.org/archive", "ex:CanArchive"),
+        ]
+        tro.trs.custom_terms = [
+            CustomTerm("ex:CanArchive", {"@id": "trov:TRSCapabilityType"})
         ]
         return tro
 
@@ -747,17 +749,6 @@ class TestWarrantsAlongsideTheFittingOne:
         tro.attributes[0].warranted_by_ids.append("trov:CanExcludeOutputs")
         with pytest.raises(ValueError, match="tro/attribute/0: .*is not a"):
             tro.save(tmp_path / "tro.jsonld")
-
-    def test_custom_type_may_take_a_performance_attribute(self, tmp_path):
-        jld = self._tro().to_jsonld()
-        jld["@graph"][0]["trov:hasAttribute"] = [
-            {
-                "@id": "tro/attribute/0",
-                "@type": "ex:Claim",
-                "trov:warrantedBy": {"@id": "trp/0/attribute/0"},
-            }
-        ]
-        TransparentResearchObject.from_jsonld(jld).save(tmp_path / "tro.jsonld")
 
 
 class TestMalformedPerformanceAttributeWarrants:
