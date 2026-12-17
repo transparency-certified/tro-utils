@@ -30,7 +30,6 @@ from .trs import (
     TrustedResearchSystem,
     duplicate_procedure_id,
     iri_prefix,
-    statements_problem,
     validate_capability_id,
     validate_trs_id,
 )
@@ -272,12 +271,14 @@ class TransparentResearchObject(TROVModel):
                 :func:`~tro_utils.models.trs.validate_capability_id`.
         """
         validate_trs_id(self.trs.trs_id, "TRS @id")
+        # First: a property given twice is read as not given, and the
+        # checks below would report its absence instead.
+        self._validate_trs_fields()
         self._validate_capability_references()
         self._validate_trov_types()
         self._validate_performance_attribute_warrants()
         self._validate_attribute_warrants()
         self._validate_procedures()
-        self._validate_trs_statements()
         validate_extra_context(self.extra_context)
         self._validate_creator()
         # The signature covers the LF-terminated serialization, so keep it
@@ -293,6 +294,13 @@ class TransparentResearchObject(TROVModel):
         have to name it the same way in any document -- a relative id resolves
         against whichever document happens to contain it.
         """
+        if self.trs.unreadable_capabilities:
+            raise ValueError(
+                f"trov:hasCapability entry "
+                f"{self.trs.unreadable_capabilities[0]!r} is not a node, such as "
+                f'{{"@id": "trov:CanProvideInternetIsolation", '
+                f'"@type": "trov:CanProvideInternetIsolation"}}'
+            )
         for capability in self.trs.capabilities:
             validate_capability_id(
                 capability.capability_id,
@@ -436,8 +444,9 @@ class TransparentResearchObject(TROVModel):
             The newly created :class:`TrustedResearchPerformance`.
 
         Raises:
-            ValueError: If a referenced arrangement does not exist, if a
-                required TRS capability is missing, if *procedure* is not an
+            ValueError: If the TRS's TROV properties do not conform, if a
+                referenced arrangement does not exist, if a required TRS
+                capability is missing, if *procedure* is not an
                 operating procedure of the TRS, or if *command* is not a
                 string.
         """
@@ -446,6 +455,9 @@ class TransparentResearchObject(TROVModel):
             TROVCapability,
         )  # avoid circular at module level
 
+        # A capability or procedure given twice is read as absent; say so
+        # rather than that it is missing.
+        self._validate_trs_fields()
         if attrs is None:
             attrs = []
         if extra_attributes is None:
@@ -585,13 +597,17 @@ class TransparentResearchObject(TROVModel):
             The newly created :class:`TROAttribute`.
 
         Raises:
-            ValueError: If *attr* is not a TRO attribute type, if a warrant is
+            ValueError: If the TRS's TROV properties do not conform, if
+                *attr* is not a TRO attribute type, if a warrant is
                 neither a capability of the TRS nor a performance attribute of
                 this TRO, if a warrant is not of the kind TROV names for
                 *attr*, or if no warrant is given or found.
         """
         from tro_utils import TROAttributeType
 
+        # A capability given twice is read as absent; say so rather than
+        # that it is missing.
+        self._validate_trs_fields()
         value = compact_trov(attr.value if isinstance(attr, Enum) else attr)
         if value not in TROAttributeType:
             raise ValueError(
@@ -664,17 +680,16 @@ class TransparentResearchObject(TROVModel):
             f"declares {[p.procedure_id for p in self.trs.procedures]}"
         )
 
-    def _validate_trs_statements(self) -> None:
-        """Check the TRS's ``trov:disclaimer`` and ``trov:limitation``, as a
-        profile is checked when it loads.
+    def _validate_trs_fields(self) -> None:
+        """Check how the TRS gives its TROV properties, and its
+        ``trov:disclaimer`` and ``trov:limitation``, as a profile is checked
+        when it loads.
 
         Raises:
-            ValueError: Naming every problem with either; see
-                :func:`~tro_utils.models.trs.statements_problem`.
+            ValueError: Naming every problem; see
+                :func:`~tro_utils.models.trs.trov_fields_problem`.
         """
-        problem = statements_problem(
-            self.trs.extra_fields, self.trs.disclaimer, self.trs.limitation
-        )
+        problem = self.trs.trov_fields_problem()
         if problem is not None:
             raise ValueError(f"TRS {problem}")
 

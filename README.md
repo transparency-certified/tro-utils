@@ -211,8 +211,9 @@ allow:
   limitations, or whose performance's `trov:procedure` or `trov:command`,
   break these rules — a procedure given as a bare IRI rather than a node, or
   a `trov:procedure` naming no procedure of the TRS, say — loads but cannot
-  be saved. Each of these properties is read under its `trov:` name or as a
-  full IRI, but not both, and not under another TROV version's namespace
+  be saved. Each of these properties, and the TRS's `trov:hasCapability` and
+  `trov:publicKey`, is read under its `trov:` name or as a full IRI, but not
+  both, and not under another TROV version's namespace
   (`https://w3id.org/trace/trov/0.1#limitation`, say); a profile or
   declaration giving one that way is treated as breaking the rules. A
   disclaimer, limitation, procedure or command that is `null` is dropped,

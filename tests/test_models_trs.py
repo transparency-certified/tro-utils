@@ -1,5 +1,7 @@
 """Unit tests for TRSCapability and TrustedResearchSystem."""
 
+import datetime
+
 import pytest
 
 from tro_utils.models import TRSCapability, TrustedResearchSystem
@@ -174,3 +176,213 @@ class TestProfileCapabilityTypes:
         )
         with pytest.raises(ValueError, match="CanDetectInternetAccess"):
             TRO(filepath=str(tmp_path / "tro.jsonld"), profile=str(profile))
+
+
+TROV = "https://w3id.org/trace/trov/0.2#"
+TROV_0_1 = "https://w3id.org/trace/trov/0.1#"
+ISOLATION = {"@type": "trov:CanProvideInternetIsolation"}
+RUN = {"@id": "https://trs.example.org/run"}
+
+
+class TestTROVKeySpellings:
+    """Every TROV property of a TRS is read under its trov: name or in full,
+    but not both, and not under another TROV version."""
+
+    @pytest.mark.parametrize(
+        "term, value, field, expected",
+        [
+            ("hasCapability", [ISOLATION], "capabilities", 1),
+            ("hasOperatingProcedure", [RUN], "procedures", 1),
+            ("publicKey", "KEY", "public_key", "KEY"),
+        ],
+    )
+    def test_full_iri_profile_key_read(self, term, value, field, expected):
+        trs = TrustedResearchSystem.from_profile({TROV + term: value})
+
+        got = getattr(trs, field)
+        assert (len(got) if isinstance(got, list) else got) == expected
+        assert trs.extra_fields == {}
+        written = trs.to_jsonld()
+        assert "trov:" + term in written
+        assert TROV + term not in written
+
+    def test_full_iri_capability_is_checked(self):
+        with pytest.raises(ValueError, match="not a capability type TROV"):
+            TrustedResearchSystem.from_profile(
+                {TROV + "hasCapability": [{"@type": "trov:CanFly"}]}
+            )
+
+    @pytest.mark.parametrize(
+        "term, value",
+        [
+            ("hasCapability", [ISOLATION]),
+            ("hasOperatingProcedure", [RUN]),
+            ("publicKey", "KEY"),
+        ],
+    )
+    def test_both_spellings_refused_in_profile(self, term, value):
+        with pytest.raises(ValueError, match=f"trov:{term} is given more than once"):
+            TrustedResearchSystem.from_profile(
+                {"trov:" + term: value, TROV + term: value}
+            )
+
+    @pytest.mark.parametrize("term", ["hasCapability", "hasOperatingProcedure"])
+    def test_other_trov_version_refused_in_profile(self, term):
+        with pytest.raises(ValueError, match="is not a term of TROV 0.2"):
+            TrustedResearchSystem.from_profile({TROV_0_1 + term: []})
+
+    @pytest.mark.parametrize("other", [TROV, TROV_0_1])
+    def test_declaration_loads_but_is_not_saved(self, tmp_path, other):
+        from tro_utils.models import TransparentResearchObject
+
+        tro = TransparentResearchObject(
+            trs=TrustedResearchSystem.from_profile(
+                {"@id": "https://trs.example.org/", "trov:hasCapability": [ISOLATION]}
+            )
+        )
+        data = tro.to_jsonld()
+        trs = data["@graph"][0]["trov:wasAssembledBy"]
+        trs[other + "hasCapability"] = trs["trov:hasCapability"]
+
+        loaded = TransparentResearchObject.from_jsonld(data)
+
+        assert other + "hasCapability" in loaded.trs.extra_fields
+        with pytest.raises(ValueError, match="trov:hasCapability|TROV 0.2"):
+            loaded.save(tmp_path / "tro.jsonld")
+
+    def test_capability_in_extra_fields_not_saved(self, tmp_path):
+        from tro_utils.models import TransparentResearchObject
+
+        tro = TransparentResearchObject(
+            trs=TrustedResearchSystem(trs_id="https://trs.example.org/")
+        )
+        tro.trs.extra_fields[TROV + "hasCapability"] = [ISOLATION]
+
+        with pytest.raises(ValueError, match="set TrustedResearchSystem.capabilities"):
+            tro.save(tmp_path / "tro.jsonld")
+
+    def test_null_key_dropped(self):
+        trs = TrustedResearchSystem.from_profile(
+            {"trov:hasCapability": None, TROV + "hasCapability": [ISOLATION]}
+        )
+
+        assert len(trs.capabilities) == 1
+        assert trs.extra_fields == {}
+
+    def test_single_capability_need_not_be_in_an_array(self):
+        trs = TrustedResearchSystem.from_profile({"trov:hasCapability": ISOLATION})
+
+        assert [c.capability_type for c in trs.capabilities] == [
+            "trov:CanProvideInternetIsolation"
+        ]
+
+    def test_null_extra_field_does_not_override_capabilities(self):
+        trs = TrustedResearchSystem(
+            trs_id="https://trs.example.org/",
+            capabilities=[TRSCapability.from_profile_entry(ISOLATION)],
+        )
+        trs.extra_fields["trov:hasCapability"] = None
+        trs.extra_fields["trov:hasOperatingProcedure"] = None
+
+        written = trs.to_jsonld()
+
+        assert written["trov:hasCapability"] == [
+            {
+                "@id": "trov:CanProvideInternetIsolation",
+                "@type": "trov:CanProvideInternetIsolation",
+            }
+        ]
+        assert "trov:hasOperatingProcedure" not in written
+
+    def test_capability_given_twice_reported_before_warrants(self, tmp_path):
+        from tro_utils.models import TransparentResearchObject
+
+        tro = TransparentResearchObject(
+            trs=TrustedResearchSystem.from_profile(
+                {"@id": "https://trs.example.org/", "trov:hasCapability": [ISOLATION]}
+            )
+        )
+        tro.add_performance(
+            start_time=datetime.datetime(2024, 1, 1),
+            end_time=datetime.datetime(2024, 1, 2),
+            attrs=["trov:InternetIsolation"],
+        )
+        data = tro.to_jsonld()
+        trs = data["@graph"][0]["trov:wasAssembledBy"]
+        trs[TROV + "hasCapability"] = trs["trov:hasCapability"]
+        loaded = TransparentResearchObject.from_jsonld(data)
+
+        with pytest.raises(ValueError, match="trov:hasCapability is given more"):
+            loaded.save(tmp_path / "tro.jsonld")
+        with pytest.raises(ValueError, match="trov:hasCapability is given more"):
+            loaded.add_performance(
+                start_time=datetime.datetime(2024, 1, 1),
+                end_time=datetime.datetime(2024, 1, 2),
+                attrs=["trov:InternetIsolation"],
+            )
+
+    def test_bare_capability_loads_but_is_not_saved(self, tmp_path):
+        from tro_utils.models import TransparentResearchObject
+
+        tro = TransparentResearchObject(
+            trs=TrustedResearchSystem(trs_id="https://trs.example.org/")
+        )
+        data = tro.to_jsonld()
+        data["@graph"][0]["trov:wasAssembledBy"][
+            "trov:hasCapability"
+        ] = "trov:CanProvideInternetIsolation"
+
+        loaded = TransparentResearchObject.from_jsonld(data)
+
+        assert loaded.trs.unreadable_capabilities == [
+            "trov:CanProvideInternetIsolation"
+        ]
+        assert loaded.trs.to_jsonld()["trov:hasCapability"] == [
+            "trov:CanProvideInternetIsolation"
+        ]
+        with pytest.raises(ValueError, match="is not a node"):
+            loaded.save(tmp_path / "tro.jsonld")
+
+    def test_capability_without_id_loads_but_is_not_saved(self, tmp_path):
+        from tro_utils.models import TransparentResearchObject
+
+        tro = TransparentResearchObject(
+            trs=TrustedResearchSystem(trs_id="https://trs.example.org/")
+        )
+        data = tro.to_jsonld()
+        data["@graph"][0]["trov:wasAssembledBy"]["trov:hasCapability"] = [
+            {"@type": "trov:CanExcludeInputs"}
+        ]
+
+        loaded = TransparentResearchObject.from_jsonld(data)
+
+        assert loaded.trs.capabilities[0].capability_id is None
+        with pytest.raises(ValueError, match="must be an absolute IRI"):
+            loaded.save(tmp_path / "tro.jsonld")
+
+    def test_capability_given_twice_reported_by_add_attribute(self):
+        from tro_utils.models import TransparentResearchObject
+
+        tro = TransparentResearchObject(
+            trs=TrustedResearchSystem.from_profile(
+                {
+                    "@id": "https://trs.example.org/",
+                    "trov:hasCapability": [
+                        {"@type": "trov:CanEnsureCodeIncludedInTROPackage"}
+                    ],
+                }
+            )
+        )
+        data = tro.to_jsonld()
+        trs = data["@graph"][0]["trov:wasAssembledBy"]
+        trs[TROV + "hasCapability"] = trs["trov:hasCapability"]
+        loaded = TransparentResearchObject.from_jsonld(data)
+
+        with pytest.raises(ValueError, match="trov:hasCapability is given more"):
+            loaded.add_attribute("trov:CodeIncludedInTROPackage")
+
+    def test_bare_capability_refused_in_profile(self):
+        with pytest.raises(ValueError, match="TRS profile capability is a node"):
+            TrustedResearchSystem.from_profile(
+                {"trov:hasCapability": "trov:CanProvideInternetIsolation"}
+            )
