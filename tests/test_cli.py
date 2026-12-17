@@ -1185,9 +1185,10 @@ class TestCreatorType:
                 str(temp_workspace),
             ],
         )
-        assert result.exit_code != 0
-        assert isinstance(result.exception, ValueError)
-        assert "absolute IRI" in str(result.exception)
+        # An error message, not a traceback.
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "Error: TRS profile @id must be an absolute IRI" in result.output
 
     def test_invalid_creator_type_rejected(self, runner, tmp_path, trs_profile):
         result = runner.invoke(

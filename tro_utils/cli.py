@@ -382,9 +382,7 @@ def _resolve_declaration(ctx, declaration):
 @click.pass_context
 def verify_timestamp(ctx, declaration):
     declaration = _resolve_declaration(ctx, declaration)
-    tro = TRO(
-        filepath=declaration,
-    )
+    tro = _open_tro(filepath=declaration)
     mismatch = tro.created_with_mismatch()
     if mismatch:
         click.secho(f"Warning: {mismatch}", fg="yellow", err=True)
@@ -634,9 +632,7 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
         )
     declaration = _resolve_declaration(ctx, declaration)
     subpath = subpath if subpath else None
-    tro = TRO(
-        filepath=declaration,
-    )
+    tro = _open_tro(filepath=declaration)
     if not arrangement_id:
         arrangements = [a["@id"] for a in tro.list_arrangements()]
     else:
@@ -847,7 +843,7 @@ def add(ctx, directory, ignore_dir, comment, from_snapshot, hash_algorithms):
     tro_creator = ctx.params.get("tro_creator")
     tro_creator_type = ctx.params.get("tro_creator_type")
     extra_context = ctx.params.get("extra_context") or []
-    tro = TRO(
+    tro = _open_tro(
         filepath=declaration,
         gpg_fingerprint=gpg_fingerprint,
         gpg_passphrase=gpg_passphrase,
@@ -869,7 +865,31 @@ def add(ctx, directory, ignore_dir, comment, from_snapshot, hash_algorithms):
         # Hashes that cannot be compared with the composition, or that
         # conflict with it (e.g. a different HMAC key).  Nothing is saved.
         raise click.ClickException(str(e))
-    tro.save()
+    _save(tro)
+
+
+def _open_tro(**kwargs):
+    """Return ``TRO(**kwargs)``, reporting a profile or declaration it cannot
+    use as an error message rather than a traceback.
+
+    Building one loads the TRS profile, which refuses one that does not
+    conform (``ValueError``), and the declaration, which refuses one it
+    cannot read (``RuntimeError``); a malformed ``--extra-context`` is
+    refused too.
+    """
+    try:
+        return TRO(**kwargs)
+    except (RuntimeError, ValueError) as err:
+        raise click.ClickException(str(err)) from err
+
+
+def _save(tro):
+    """Save *tro*, reporting a rule the declaration breaks as an error
+    message; nothing is written."""
+    try:
+        tro.save()
+    except ValueError as err:
+        raise click.ClickException(str(err)) from err
 
 
 def _load_existing_tro(declaration, **kwargs):
@@ -879,7 +899,7 @@ def _load_existing_tro(declaration, **kwargs):
             "--declaration is required. It is a global option, so it goes "
             "before the command: tro-utils --declaration FILE COMMAND ..."
         )
-    tro = TRO(filepath=declaration, **kwargs)
+    tro = _open_tro(filepath=declaration, **kwargs)
     if not pathlib.Path(tro.tro_filename).exists():
         raise click.ClickException(
             f"Declaration file '{tro.tro_filename}' does not exist."
@@ -914,8 +934,10 @@ def sign(ctx):
         profile=profile,
     )
     try:
+        # Saves the declaration before signing it, so a rule it breaks is
+        # reported here too.
         tro.request_timestamp()
-    except RuntimeError as err:
+    except (RuntimeError, ValueError) as err:
         raise click.ClickException(str(err)) from err
 
 
@@ -1017,16 +1039,14 @@ def performance_add(
     gpg_passphrase = ctx.params.get("gpg_passphrase")
     profile = ctx.params.get("profile")
     extra_context = ctx.params.get("extra_context") or []
+    tro = _open_tro(
+        filepath=declaration,
+        gpg_fingerprint=gpg_fingerprint,
+        gpg_passphrase=gpg_passphrase,
+        profile=profile,
+        extra_context=extra_context or None,
+    )
     try:
-        # Inside the try: building a new declaration loads the profile,
-        # which refuses a malformed operating procedure.
-        tro = TRO(
-            filepath=declaration,
-            gpg_fingerprint=gpg_fingerprint,
-            gpg_passphrase=gpg_passphrase,
-            profile=profile,
-            extra_context=extra_context or None,
-        )
         tro.add_performance(
             start,
             end,
@@ -1037,9 +1057,9 @@ def performance_add(
             procedure=procedure,
             command=command,
         )
-        tro.save()
     except ValueError as err:
         raise click.ClickException(str(err)) from err
+    _save(tro)
 
 
 @performance.command(name="list", help="List performances recorded in the TRO")
@@ -1100,24 +1120,21 @@ def attribute_add(ctx, attribute_type, warranted_by):
     ctx = ctx.parent.parent
     # An attribute is warranted by what the declaration already records, so
     # it is never the start of a new one.
+    tro = _load_existing_tro(
+        ctx.params.get("declaration"),
+        extra_context=ctx.params.get("extra_context") or None,
+    )
     try:
-        tro = _load_existing_tro(
-            ctx.params.get("declaration"),
-            extra_context=ctx.params.get("extra_context") or None,
-        )
         tro.add_attribute(attribute_type, warranted_by=list(warranted_by) or None)
-        tro.save()
-    except (RuntimeError, ValueError) as err:
+    except ValueError as err:
         raise click.ClickException(str(err)) from err
+    _save(tro)
 
 
 @attribute.command(name="list", help="List the attributes recorded for the TRO")
 @click.pass_context
 def list_attribute(ctx):
-    try:
-        tro = _load_existing_tro(ctx.parent.parent.params.get("declaration"))
-    except RuntimeError as err:
-        raise click.ClickException(str(err)) from err
+    tro = _load_existing_tro(ctx.parent.parent.params.get("declaration"))
     for a in tro.list_attributes():
         warrants = ", ".join(w["@id"] for w in a["trov:warrantedBy"])
         print(

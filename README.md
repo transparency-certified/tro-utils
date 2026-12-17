@@ -228,8 +228,12 @@ allow:
   `"tv": "https://w3id.org/trace/trov/0.2#"`. tro-utils recognises TROV terms
   only under `trov` or written in full, so `tv:limitation` would skip every
   check.
-- **`performance add` reports a missing capability or an unknown procedure
-  as an error message** rather than a traceback.
+- **Every command reports a profile or declaration it cannot use as an
+  error message** rather than a traceback, and exits with status 1: a TRS
+  profile that doesn't conform, a declaration this release can't read (a
+  TROV 0.1 one, say), or one that loads but breaks a rule when saved. So
+  does `performance add` for a missing capability or an unknown procedure.
+  Nothing is written.
 - **`--extra-context` cannot rebind `rdf`, `rdfs`, `trov` or `schema`.**
   Rebinding `trov` made a declaration that disagreed with its own version and
   could not be read back.
