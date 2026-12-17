@@ -597,13 +597,17 @@ class TransparentResearchObject(TROVModel):
             The newly created :class:`TROAttribute`.
 
         Raises:
-            ValueError: If *attr* is not a TRO attribute type, if a warrant is
+            ValueError: If the TRS's TROV properties do not conform, if
+                *attr* is not a TRO attribute type, if a warrant is
                 neither a capability of the TRS nor a performance attribute of
                 this TRO, if a warrant is not of the kind TROV names for
                 *attr*, or if no warrant is given or found.
         """
         from tro_utils import TROAttributeType
 
+        # A capability given twice is read as absent; say so rather than
+        # that it is missing.
+        self._validate_trs_fields()
         value = compact_trov(attr.value if isinstance(attr, Enum) else attr)
         if value not in TROAttributeType:
             raise ValueError(

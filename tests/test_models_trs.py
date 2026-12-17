@@ -343,6 +343,44 @@ class TestTROVKeySpellings:
         with pytest.raises(ValueError, match="is not a node"):
             loaded.save(tmp_path / "tro.jsonld")
 
+    def test_capability_without_id_loads_but_is_not_saved(self, tmp_path):
+        from tro_utils.models import TransparentResearchObject
+
+        tro = TransparentResearchObject(
+            trs=TrustedResearchSystem(trs_id="https://trs.example.org/")
+        )
+        data = tro.to_jsonld()
+        data["@graph"][0]["trov:wasAssembledBy"]["trov:hasCapability"] = [
+            {"@type": "trov:CanExcludeInputs"}
+        ]
+
+        loaded = TransparentResearchObject.from_jsonld(data)
+
+        assert loaded.trs.capabilities[0].capability_id is None
+        with pytest.raises(ValueError, match="must be an absolute IRI"):
+            loaded.save(tmp_path / "tro.jsonld")
+
+    def test_capability_given_twice_reported_by_add_attribute(self):
+        from tro_utils.models import TransparentResearchObject
+
+        tro = TransparentResearchObject(
+            trs=TrustedResearchSystem.from_profile(
+                {
+                    "@id": "https://trs.example.org/",
+                    "trov:hasCapability": [
+                        {"@type": "trov:CanEnsureCodeIncludedInTROPackage"}
+                    ],
+                }
+            )
+        )
+        data = tro.to_jsonld()
+        trs = data["@graph"][0]["trov:wasAssembledBy"]
+        trs[TROV + "hasCapability"] = trs["trov:hasCapability"]
+        loaded = TransparentResearchObject.from_jsonld(data)
+
+        with pytest.raises(ValueError, match="trov:hasCapability is given more"):
+            loaded.add_attribute("trov:CodeIncludedInTROPackage")
+
     def test_bare_capability_refused_in_profile(self):
         with pytest.raises(ValueError, match="TRS profile capability is a node"):
             TrustedResearchSystem.from_profile(

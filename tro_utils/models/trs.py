@@ -513,10 +513,12 @@ class TRSCapability(TROVModel):
 
         Declarations written before capabilities were named by a conforming
         IRI carry a relative ``@id``; they have to stay loadable, so nothing
-        is validated here.  :meth:`from_profile_entry` is the checked path.
+        is validated here, and a missing ``@id`` is read as ``None``;
+        ``save()`` reports either.  :meth:`from_profile_entry` is the checked
+        path.
         """
         return cls(
-            capability_id=data["@id"],
+            capability_id=data.get("@id"),
             capability_type=single_type(data, "capability", RuntimeError),
         )
 
@@ -538,9 +540,9 @@ class TrustedResearchSystem(TROVModel):
     public_key: str | None = None
     capabilities: list[TRSCapability] = field(default_factory=list)
     procedures: list[OperatingProcedure] = field(default_factory=list)
-    # Entries of trov:hasCapability and trov:hasOperatingProcedure in a loaded declaration that are
-    # not nodes -- a bare IRI, say.  Kept so that save() reports them rather
-    # than dropping them unseen.
+    # Entries of trov:hasCapability and trov:hasOperatingProcedure in a
+    # loaded declaration that are not nodes -- a bare IRI, say.  Kept so
+    # that save() reports them rather than dropping them unseen.
     unreadable_capabilities: list[Any] = field(default_factory=list)
     unreadable_procedures: list[Any] = field(default_factory=list)
     # trov:disclaimer and trov:limitation, as written: what the TRS does not
