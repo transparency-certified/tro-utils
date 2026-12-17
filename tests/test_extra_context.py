@@ -108,6 +108,27 @@ class TestExtraContext:
             extra_context={"trov": "https://w3id.org/trace/trov/0.2#"},
         ).save()
 
+    @pytest.mark.parametrize(
+        "term, iri",
+        [
+            ("tv", "https://w3id.org/trace/trov/0.2#"),
+            ("tv", "https://w3id.org/trace/trov/0.1#"),
+            ("lim", "trov:limitation"),
+            ("lim", {"@id": "https://w3id.org/trace/trov/0.2#limitation"}),
+        ],
+    )
+    def test_no_other_term_stands_for_trov(self, tmp_path, term, iri):
+        """tro-utils recognises TROV terms only under trov or in full, so
+        tv:limitation would pass every check unread."""
+        with pytest.raises(ValueError, match="TROV terms are written under"):
+            TRO(filepath=str(tmp_path / "tro.jsonld"), extra_context={term: iri})
+
+    def test_save_refuses_term_standing_for_trov(self, tmp_path):
+        tro = TransparentResearchObject()
+        tro.extra_context = {"tv": "https://w3id.org/trace/trov/0.2#"}
+        with pytest.raises(ValueError, match="TROV terms are written under"):
+            tro.save(str(tmp_path / "tro.jsonld"))
+
     def test_save_refuses_rebound_reserved_prefix(self, tmp_path):
         tro = TransparentResearchObject()
         tro.extra_context = {"trov": "https://w3id.org/trace/trov/0.1#"}
@@ -139,4 +160,31 @@ class TestExtraContext:
 
         assert result.exit_code == 2
         assert "reserved" in result.output
+        assert not tro_file.exists()
+
+    def test_cli_refuses_prefix_standing_for_trov(self, tmp_path):
+        from click.testing import CliRunner
+
+        from tro_utils.cli import cli
+
+        workspace = tmp_path / "w"
+        workspace.mkdir()
+        (workspace / "a.txt").write_text("a")
+        tro_file = tmp_path / "tro.jsonld"
+
+        result = CliRunner().invoke(
+            cli,
+            [
+                "--declaration",
+                str(tro_file),
+                "--extra-context",
+                "tv=https://w3id.org/trace/trov/0.2#",
+                "arrangement",
+                "add",
+                str(workspace),
+            ],
+        )
+
+        assert result.exit_code == 2
+        assert "TROV terms are written under" in result.output
         assert not tro_file.exists()

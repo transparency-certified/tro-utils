@@ -41,6 +41,80 @@ def as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else [value]
 
 
+def _trov_name(value: Any) -> str | None:
+    """Return the local name of *value* if it names a TROV term, under the
+    ``trov`` prefix or in full under any version's namespace."""
+    if not isinstance(value, str):
+        return None
+    if value.startswith("trov:"):
+        return value[len("trov:") :]
+    if value.startswith(_TROV_NAMESPACE_ROOT):
+        _, hash_, name = value[len(_TROV_NAMESPACE_ROOT) :].partition("#")
+        return name if hash_ else None
+    return None
+
+
+def trov_keys(node: dict[str, Any], term: str) -> list[str]:
+    """Return the keys of *node* that name the TROV property *term*, a
+    ``trov:`` name: written that way, as a full IRI, or as a full IRI under
+    another TROV version's namespace -- the last so that it is reported
+    rather than passed over.  See :func:`trov_key_problem`.
+
+    A key whose value is ``null`` is left out: JSON-LD ignores it, so it
+    gives *term* no value, and a reader drops it (see
+    :func:`null_trov_keys`).
+    """
+    name = term[len("trov:") :]
+    return [key for key in node if _trov_name(key) == name and node[key] is not None]
+
+
+def null_trov_keys(node: dict[str, Any], term: str) -> list[str]:
+    """Return the keys of *node* naming *term*, under any spelling, whose
+    value is ``null``; a reader drops them, as JSON-LD ignores them."""
+    name = term[len("trov:") :]
+    return [key for key in node if _trov_name(key) == name and node[key] is None]
+
+
+def read_trov_key(node: dict[str, Any], term: str) -> tuple[str | None, Any]:
+    """Return the one key of *node* naming *term* and its value.
+
+    ``(None, None)`` when there is none, when there are several, or when the
+    one there is names *term* under another TROV version's namespace.  Such
+    keys are left for :func:`trov_key_problem` to report.
+    """
+    keys = trov_keys(node, term)
+    if len(keys) == 1 and compact_trov(keys[0]) == term:
+        return keys[0], node[keys[0]]
+    return None, None
+
+
+def trov_key_problem(rest: dict[str, Any], term: str, read: bool) -> str | None:
+    """Return what is wrong with the keys naming *term* that are left in
+    *rest* after :func:`read_trov_key`, or ``None``.
+
+    Args:
+        rest: The keys of a node not read into typed fields.
+        term: A ``trov:`` name.
+        read: Whether a value for *term* was read from the node.
+
+    Returns:
+        A message when a key names *term* under another TROV version's
+        namespace, or when *term* is given more than once.  One key left
+        over for another reason -- a malformed value the reader skipped --
+        is the caller's to report.
+    """
+    keys = trov_keys(rest, term)
+    for key in keys:
+        if compact_trov(key) != term:
+            return (
+                f"{key!r} is not a term of TROV {TROV_VOCABULARY_VERSION}; "
+                f"write {term}"
+            )
+    if len(keys) > 1 or (keys and read):
+        return f"{term} is given more than once: {keys}"
+    return None
+
+
 def reference_id(value: Any) -> str | None:
     """Return the ``@id`` of *value* if it is one reference, a node such as
     ``{"@id": "https://..."}`` with nothing else in it, and ``None``

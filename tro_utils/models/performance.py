@@ -6,7 +6,13 @@ import datetime
 from dataclasses import dataclass, field
 from typing import Any
 
-from .vocabulary import as_list, compact_trov, reference_id, single_type
+from .vocabulary import (
+    as_list,
+    null_trov_keys,
+    read_trov_key,
+    reference_id,
+    single_type,
+)
 from ._base import TROVModel, ensure_aware
 
 
@@ -152,7 +158,8 @@ class TrustedResearchPerformance(TROVModel):
         """Deserialise from a JSON-LD performance dict.
 
         ``trov:procedure`` and ``trov:command`` are read under their
-        ``trov:`` names or in full.  One that is not one reference, or not
+        ``trov:`` names or in full, and dropped when ``null``, as JSON-LD
+        ignores them.  One that is not one reference, or not
         one string, or that is given under both names, is kept as written
         in :attr:`extra_attributes`, where ``save()`` reports it.
 
@@ -189,21 +196,18 @@ class TrustedResearchPerformance(TROVModel):
             "trov:contributedToArrangement",
         }
 
-        def _single(term: str) -> tuple[str | None, Any]:
-            """Return the one key naming *term*, however it is written, and
-            its value; ``(None, None)`` if there is none, or several."""
-            keys = [k for k in data if compact_trov(k) == term]
-            return (keys[0], data[keys[0]]) if len(keys) == 1 else (None, None)
-
-        procedure_key, procedure = _single("trov:procedure")
+        procedure_key, procedure = read_trov_key(data, "trov:procedure")
         procedure_id = reference_id(procedure)
         if procedure_id is not None:
             known_keys.add(procedure_key)
-        command_key, command = _single("trov:command")
+        command_key, command = read_trov_key(data, "trov:command")
         if isinstance(command, str):
             known_keys.add(command_key)
         else:
             command = None
+        # JSON-LD ignores a property whose value is null, so it is dropped.
+        for term in ("trov:procedure", "trov:command"):
+            known_keys.update(null_trov_keys(data, term))
         extra = {k: v for k, v in data.items() if k not in known_keys}
 
         return cls(

@@ -30,6 +30,7 @@ from .trs import (
     TrustedResearchSystem,
     duplicate_procedure_id,
     iri_prefix,
+    statements_problem,
     validate_capability_id,
     validate_trs_id,
 )
@@ -39,6 +40,8 @@ from .vocabulary import (
     TROV_VOCABULARY_VERSION,
     compact_trov,
     is_trov_term,
+    trov_key_problem,
+    trov_keys,
     validate_trov_types,
 )
 
@@ -68,14 +71,29 @@ def validate_extra_context(extra_context: dict[str, Any]) -> None:
     version in ``trov:vocabularyVersion``, or the declaration disagrees with
     itself and can no longer be read.
 
+    Nor may another term or prefix stand for TROV -- ``"tv":
+    "https://w3id.org/trace/trov/0.2#"``, or an alias for one TROV term.
+    tro-utils recognises TROV terms only under ``trov`` or written in full,
+    so ``tv:limitation`` would pass every check unread.
+
     Raises:
-        ValueError: If *extra_context* maps a reserved prefix elsewhere.
+        ValueError: If *extra_context* maps a reserved prefix elsewhere, or
+            another term to a TROV namespace or term.
     """
     for prefix, uri in extra_context.items():
-        if prefix in _JSONLD_CONTEXT and uri != _JSONLD_CONTEXT[prefix]:
+        if prefix in _JSONLD_CONTEXT:
+            if uri != _JSONLD_CONTEXT[prefix]:
+                raise ValueError(
+                    f"The {prefix!r} prefix is reserved for "
+                    f"{_JSONLD_CONTEXT[prefix]!r} and cannot be mapped to {uri!r}"
+                )
+            continue
+        # A term definition may be an IRI or a node giving it as @id.
+        target = uri.get("@id") if isinstance(uri, dict) else uri
+        if is_trov_term(target):
             raise ValueError(
-                f"The {prefix!r} prefix is reserved for "
-                f"{_JSONLD_CONTEXT[prefix]!r} and cannot be mapped to {uri!r}"
+                f"{prefix!r} cannot be mapped to {target!r}: TROV terms are "
+                f"written under the 'trov' prefix or in full"
             )
 
 
@@ -246,8 +264,10 @@ class TransparentResearchObject(TROVModel):
                 if a capability or attribute has a ``trov:`` type TROV does
                 not define for it, if an operating procedure does not
                 conform or a performance's ``trov:procedure`` names none of
-                the TRS's, if the extra context rebinds a reserved prefix, or
-                the creator claims the TRS ``@id`` for another agent.  See
+                the TRS's, if the TRS's ``trov:disclaimer`` or
+                ``trov:limitation`` does not conform, if the extra context
+                rebinds a reserved prefix, or the creator claims the TRS
+                ``@id`` for another agent.  See
                 :func:`~tro_utils.models.trs.validate_trs_id` and
                 :func:`~tro_utils.models.trs.validate_capability_id`.
         """
@@ -257,6 +277,7 @@ class TransparentResearchObject(TROVModel):
         self._validate_performance_attribute_warrants()
         self._validate_attribute_warrants()
         self._validate_procedures()
+        self._validate_trs_statements()
         validate_extra_context(self.extra_context)
         self._validate_creator()
         # The signature covers the LF-terminated serialization, so keep it
@@ -643,6 +664,20 @@ class TransparentResearchObject(TROVModel):
             f"declares {[p.procedure_id for p in self.trs.procedures]}"
         )
 
+    def _validate_trs_statements(self) -> None:
+        """Check the TRS's ``trov:disclaimer`` and ``trov:limitation``, as a
+        profile is checked when it loads.
+
+        Raises:
+            ValueError: Naming every problem with either; see
+                :func:`~tro_utils.models.trs.statements_problem`.
+        """
+        problem = statements_problem(
+            self.trs.extra_fields, self.trs.disclaimer, self.trs.limitation
+        )
+        if problem is not None:
+            raise ValueError(f"TRS {problem}")
+
     def _validate_procedures(self) -> None:
         """Check the TRS's operating procedures, and each performance's
         ``trov:procedure`` and ``trov:command``, as :meth:`add_performance`
@@ -677,21 +712,21 @@ class TransparentResearchObject(TROVModel):
             }
             extra = performance.extra_attributes
             for term, value in typed.items():
-                # Left in extra_attributes by from_jsonld: malformed, or
-                # given both as a trov: name and in full.
-                keys = [k for k in extra if compact_trov(k) == term]
-                if not keys:
-                    continue
-                if value is not None or len(keys) > 1:
-                    problem = "is given more than once"
-                elif term == "trov:procedure":
-                    problem = (
-                        f"value {extra[keys[0]]!r} is not one reference, such "
-                        f'as {{"@id": "https://trs.example.org/procedure"}}'
-                    )
-                else:
-                    problem = f"value {extra[keys[0]]!r} is not one string"
-                raise ValueError(f"{performance.performance_id}: {term} {problem}")
+                # Left in extra_attributes by from_jsonld: given twice or
+                # under another TROV version, or else malformed.
+                problem = trov_key_problem(extra, term, value is not None)
+                keys = trov_keys(extra, term)
+                if problem is None and keys:
+                    value = extra[keys[0]]
+                    if term == "trov:procedure":
+                        problem = (
+                            f"{term} value {value!r} is not one reference, such "
+                            f'as {{"@id": "https://trs.example.org/procedure"}}'
+                        )
+                    else:
+                        problem = f"{term} value {value!r} is not one string"
+                if problem is not None:
+                    raise ValueError(f"{performance.performance_id}: {problem}")
             if performance.procedure_id is not None:
                 try:
                     self._resolve_procedure(performance.procedure_id)

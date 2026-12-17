@@ -13,6 +13,10 @@ from .vocabulary import (
     is_trov_term,
     reference_id,
     single_type,
+    null_trov_keys,
+    read_trov_key,
+    trov_key_problem,
+    trov_keys,
     validate_trov_types,
 )
 
@@ -27,6 +31,10 @@ _KNOWN_TRS_KEYS = {
     "trov:hasCapability",
     "trov:hasOperatingProcedure",
 }
+
+# The TRS's statements, read under their trov: names or in full; see
+# _read_statements().
+_STATEMENT_TERMS = ("trov:disclaimer", "trov:limitation")
 
 #: The one ``@type`` TROV gives an operating procedure.
 OPERATING_PROCEDURE = "trov:OperatingProcedure"
@@ -186,6 +194,110 @@ def duplicate_procedure_id(procedures: list["OperatingProcedure"]) -> Any:
             return procedure.procedure_id
         seen.add(procedure.procedure_id)
     return None
+
+
+def _read_statements(node: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Return ``trov:disclaimer`` and ``trov:limitation`` from *node*, by
+    their ``trov:`` names, and the keys they were read from.
+
+    Each is read whether written as a ``trov:`` name or as a full IRI; see
+    :func:`~tro_utils.models.vocabulary.read_trov_key`.  One given under
+    both spellings, or under another TROV version's namespace, is not read:
+    it stays among the TRS's other keys, and :func:`statements_problem`
+    reports it.
+
+    A key whose value is ``null`` is dropped, under any spelling and
+    whatever else is given: JSON-LD ignores a property whose value is
+    ``null``.
+    """
+    values: dict[str, Any] = {}
+    read: list[str] = []
+    for term in _STATEMENT_TERMS:
+        key, value = read_trov_key(node, term)
+        if key is not None:
+            values[term] = value
+            read.append(key)
+        read.extend(null_trov_keys(node, term))
+    return values, read
+
+
+def statements_problem(
+    rest: dict[str, Any], disclaimer: Any, limitation: Any
+) -> str | None:
+    """Return everything wrong with a TRS's ``trov:disclaimer`` and
+    ``trov:limitation``, in one message, or ``None``.
+
+    This is the check a profile gets when it loads and a TRS gets on save.
+
+    Args:
+        rest: The TRS's keys other than those the two were read from (see
+            :func:`_read_statements`); a key there naming either is given
+            twice, under another TROV version, or outside its typed field.
+        disclaimer: The ``trov:disclaimer`` value as written, or ``None``.
+        limitation: The ``trov:limitation`` value as written, or ``None``.
+    """
+    problems = []
+    for term, value in zip(_STATEMENT_TERMS, (disclaimer, limitation)):
+        problem = trov_key_problem(rest, term, value is not None)
+        if problem is None and trov_keys(rest, term):
+            problem = (
+                f"{term} is in extra_fields; set "
+                f"TrustedResearchSystem.{term[len('trov:'):]} instead"
+            )
+        if problem is not None:
+            problems.append(problem)
+    problem = statement_problem(disclaimer, limitation)
+    if problem is not None:
+        problems.append(problem)
+    return "; ".join(problems) or None
+
+
+def statement_problem(disclaimer: Any, limitation: Any) -> str | None:
+    """Return what keeps a TRS's ``trov:disclaimer`` and ``trov:limitation``
+    from conforming, or ``None`` if both do.
+
+    The disclaimer is at most one plain string, and the limitations an
+    array of plain strings, one per limitation, even when there is one.
+    The TRACE Specification does not describe them yet, so this follows
+    tro-checks, which refuses a bare string for ``trov:limitation``
+    (``multivalued-property-in-array``) and a value object such as
+    ``{"@value": ..., "@language": "en"}`` in either.
+
+    A blank disclaimer, an empty array, or a blank limitation is refused
+    too: the report leaves blanks out, so a signed declaration would say
+    something its report does not show.  A TRS with nothing to state
+    leaves the property out.  So is a limitation given twice: the array is
+    a set in RDF, so the declaration's graph holds it once while the
+    report would list it twice.
+
+    Args:
+        disclaimer: The ``trov:disclaimer`` value as written, or ``None``.
+        limitation: The ``trov:limitation`` value as written, or ``None``.
+
+    Returns:
+        Every problem, in one message, so that both can be fixed at once.
+    """
+
+    def is_text(value: Any) -> bool:
+        return isinstance(value, str) and bool(value.strip())
+
+    problems = []
+    if disclaimer is not None and not is_text(disclaimer):
+        problems.append(
+            f"trov:disclaimer must be one non-blank string; got {disclaimer!r}"
+        )
+    if limitation is not None and not (
+        isinstance(limitation, list)
+        and limitation
+        and all(is_text(item) for item in limitation)
+    ):
+        problems.append(
+            f"trov:limitation must be an array of non-blank strings, one per "
+            f"limitation, even when there is one; got {limitation!r}"
+        )
+    elif limitation is not None and len(set(limitation)) < len(limitation):
+        problems.append(f"trov:limitation repeats a limitation; got {limitation!r}")
+    return "; ".join(problems) or None
 
 
 @dataclass
@@ -415,6 +527,11 @@ class TrustedResearchSystem(TROVModel):
     # not nodes -- a bare IRI, say.  Kept so that save() reports them rather
     # than dropping them unseen.
     unreadable_procedures: list[Any] = field(default_factory=list)
+    # trov:disclaimer and trov:limitation, as written: what the TRS does not
+    # claim, as one string, and what it does not enforce or record, an
+    # array of one string per limitation.  See statement_problem().
+    disclaimer: Any = None
+    limitation: Any = None
     extra_fields: dict[str, Any] = field(default_factory=dict)
 
     # ------------------------------------------------------------------
@@ -438,16 +555,19 @@ class TrustedResearchSystem(TROVModel):
         Args:
             profile: Dict with optional keys ``@id``, ``schema:name``,
                 ``schema:description``, ``trov:publicKey``,
-                ``trov:hasCapability``, ``trov:hasOperatingProcedure``, plus
-                any vendor-specific fields.
+                ``trov:hasCapability``, ``trov:hasOperatingProcedure``,
+                ``trov:disclaimer``, ``trov:limitation``, plus any
+                vendor-specific fields.
             trs_id: Overrides the ``@id`` carried by *profile*.
 
         Returns:
             :class:`TrustedResearchSystem` instance.
 
         Raises:
-            ValueError: If the resolved identifier does not conform, or a
-                capability or operating procedure does not.
+            ValueError: If the resolved identifier does not conform, if a
+                capability or operating procedure does not, or if
+                ``trov:disclaimer`` or ``trov:limitation`` does not -- see
+                :func:`statements_problem`.
         """
         capabilities = [
             TRSCapability.from_profile_entry(cap)
@@ -457,13 +577,23 @@ class TrustedResearchSystem(TROVModel):
             OperatingProcedure.from_profile_entry(entry)
             for entry in as_list(profile.get("trov:hasOperatingProcedure"))
         ]
+        statements, read = _read_statements(profile)
+        disclaimer = statements.get("trov:disclaimer")
+        limitation = statements.get("trov:limitation")
+        extra = {
+            k: v
+            for k, v in profile.items()
+            if k not in _KNOWN_TRS_KEYS and k not in read
+        }
+        problem = statements_problem(extra, disclaimer, limitation)
+        if problem is not None:
+            raise ValueError(f"TRS profile {problem}")
         duplicate = duplicate_procedure_id(procedures)
         if duplicate is not None:
             raise ValueError(
                 f"The TRS profile declares operating procedure "
                 f"{duplicate!r} more than once"
             )
-        extra = {k: v for k, v in profile.items() if k not in _KNOWN_TRS_KEYS}
         return cls(
             trs_id=cls._resolve_profile_id(profile, trs_id),
             name=profile.get("schema:name", ""),
@@ -471,6 +601,8 @@ class TrustedResearchSystem(TROVModel):
             public_key=profile.get("trov:publicKey"),
             capabilities=capabilities,
             procedures=procedures,
+            disclaimer=disclaimer,
+            limitation=limitation,
             extra_fields=extra,
         )
 
@@ -518,6 +650,10 @@ class TrustedResearchSystem(TROVModel):
             result["schema:description"] = self.description
         if self.public_key is not None:
             result["trov:publicKey"] = self.public_key
+        if self.disclaimer is not None:
+            result["trov:disclaimer"] = self.disclaimer
+        if self.limitation is not None:
+            result["trov:limitation"] = self.limitation
         return result
 
     @classmethod
@@ -539,7 +675,10 @@ class TrustedResearchSystem(TROVModel):
             for entry in entries
             if isinstance(entry, dict)
         ]
-        extra = {k: v for k, v in data.items() if k not in _KNOWN_TRS_KEYS}
+        statements, read = _read_statements(data)
+        extra = {
+            k: v for k, v in data.items() if k not in _KNOWN_TRS_KEYS and k not in read
+        }
         return cls(
             # Read as-is: declarations predating this rule carry a bare
             # "trs", and they must stay loadable.
@@ -550,5 +689,8 @@ class TrustedResearchSystem(TROVModel):
             capabilities=capabilities,
             procedures=procedures,
             unreadable_procedures=[e for e in entries if not isinstance(e, dict)],
+            # Read as written; save() reports a value that is not a string.
+            disclaimer=statements.get("trov:disclaimer"),
+            limitation=statements.get("trov:limitation"),
             extra_fields=extra,
         )

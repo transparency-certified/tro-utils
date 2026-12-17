@@ -202,11 +202,25 @@ allow:
   IRI not under `trov`, and not a TROV term written in full, and an `@type`,
   if given, of `trov:OperatingProcedure`; no two may share an `@id`.
   `rdfs:label` and `rdfs:comment` are each at most one plain string, and
-  `rdfs:seeAlso` at most one `{"@id": ...}` reference. A
-  declaration whose procedures, or whose performance's `trov:procedure` or
-  `trov:command`, break these rules — a procedure given as a bare IRI rather
-  than a node, or a `trov:procedure` naming no procedure of the TRS, say —
-  loads but cannot be saved.
+  `rdfs:seeAlso` at most one `{"@id": ...}` reference. The TRS's
+  `trov:disclaimer` is one string, and its `trov:limitation` an array of
+  strings, one per limitation, even when there is one, as tro-checks
+  requires. tro-utils also refuses a blank disclaimer, an empty array, and
+  a blank or repeated limitation. A profile giving either in another form
+  is refused when it loads. A declaration whose procedures, disclaimer or
+  limitations, or whose performance's `trov:procedure` or `trov:command`,
+  break these rules — a procedure given as a bare IRI rather than a node, or
+  a `trov:procedure` naming no procedure of the TRS, say — loads but cannot
+  be saved. Each of these properties is read under its `trov:` name or as a
+  full IRI, but not both, and not under another TROV version's namespace
+  (`https://w3id.org/trace/trov/0.1#limitation`, say); a profile or
+  declaration giving one that way is treated as breaking the rules. A
+  disclaimer, limitation, procedure or command that is `null` is dropped,
+  as JSON-LD ignores a property whose value is `null`.
+- **`--extra-context` cannot bind another prefix or term to TROV**, such as
+  `"tv": "https://w3id.org/trace/trov/0.2#"`. tro-utils recognises TROV terms
+  only under `trov` or written in full, so `tv:limitation` would skip every
+  check.
 - **`performance add` reports a missing capability or an unknown procedure
   as an error message** rather than a traceback.
 - **`--extra-context` cannot rebind `rdf`, `rdfs`, `trov` or `schema`.**
