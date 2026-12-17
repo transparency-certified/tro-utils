@@ -9,6 +9,7 @@ from click.testing import CliRunner
 from tro_utils import TROAttributeType, TRPAttribute
 from tro_utils.cli import cli
 from tro_utils.models import (
+    CustomTerm,
     TransparentResearchObject,
     TRSCapability,
     TrustedResearchSystem,
@@ -650,6 +651,9 @@ class TestPerformanceAttributeWarrantsOnSave:
         jld["@graph"][0]["trov:hasPerformance"][0]["trov:hasPerformanceAttribute"][0][
             "@type"
         ] = "ex:Audited"
+        jld["@graph"][0]["trov:wasAssembledBy"]["trov:customTerm"] = [
+            {"@id": "ex:Audited", "rdfs:subClassOf": {"@id": "trov:TRPAttributeType"}}
+        ]
 
         TransparentResearchObject.from_jsonld(jld).save(tmp_path / "tro.jsonld")
 
@@ -664,6 +668,9 @@ class TestWarrantsAlongsideTheFittingOne:
             TRSCapability("trov:CanExcludeInputs", "trov:CanExcludeInputs"),
             TRSCapability("trov:CanExcludeOutputs", "trov:CanExcludeOutputs"),
             TRSCapability("https://trs.example.org/archive", "ex:CanArchive"),
+        ]
+        tro.trs.custom_terms = [
+            CustomTerm("ex:CanArchive", {"@id": "trov:TRSCapabilityType"})
         ]
         return tro
 

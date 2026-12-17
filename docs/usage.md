@@ -88,6 +88,41 @@ omitted; if given, it must be `trov:OperatingProcedure`. `rdfs:label` and
 `rdfs:comment` are one string each, and `rdfs:seeAlso` one reference. A profile
 breaking any of this is refused when it loads.
 
+A capability's `@type` is usually one TROV defines. A TRS that enforces
+something TROV has no term for may use a type of its own, under a prefix for a
+namespace it owns, if it declares the type under `trov:customTerm` as a
+subclass of `trov:TRSCapabilityType`. The same goes for a performance attribute
+type, as a subclass of `trov:TRPAttributeType` (see the
+[TROV Extension Guide](https://transparency-certified.github.io/trace-specification/docs/trov-extension-guide.html)):
+
+```json
+"trov:hasCapability": [
+  {
+    "@id": "https://wholetale.org/capability/audit-logging",
+    "@type": "mytrs:CanProvideAuditLogging"
+  }
+],
+"trov:customTerm": [
+  {
+    "@id": "mytrs:CanProvideAuditLogging",
+    "rdfs:subClassOf": { "@id": "trov:TRSCapabilityType" }
+  },
+  {
+    "@id": "mytrs:AuditLogging",
+    "rdfs:subClassOf": { "@id": "trov:TRPAttributeType" }
+  }
+]
+```
+
+Each entry's `@id` must be an absolute IRI or a compact IRI outside TROV, and
+its `rdfs:subClassOf` one reference to one of those two classes; no two entries
+may share an `@id`. A type is matched against the entries as written, so
+`mytrs:CanProvideAuditLogging` does not declare the same type written in full.
+Map the prefix with the global `--extra-context mytrs=https://example.org/mytrs#`.
+A profile with an undeclared custom capability type is refused when it loads,
+and a declaration with an undeclared custom capability or performance attribute
+type loads but cannot be saved. TRO attribute types cannot be extended.
+
 A profile may also say what the TRS does not claim, with `trov:disclaimer`, and
 what it does not enforce or record, with `trov:limitation`. Both are shown in
 the report:
@@ -230,11 +265,24 @@ tro-utils [GLOBAL OPTIONS] composition info [-v]
 Shows artifacts in the current composition with their MIME type and hash.
 
 ```
-tro-utils [GLOBAL OPTIONS] performance add [-m COMMENT] [-s START] [-e END] [-a ATTRIBUTE] [-A ACCESSED] [-M CONTRIBUTED] [-p PROCEDURE] [--command COMMAND]
+tro-utils [GLOBAL OPTIONS] performance add [-m COMMENT] [-s START] [-e END] [-a TYPE[=CAPABILITY_ID]] [-A ACCESSED] [-M CONTRIBUTED] [-p PROCEDURE] [--command COMMAND]
 tro-utils [GLOBAL OPTIONS] performance list [-v]
 ```
 `add` records a `TrustedResearchPerformance` entry in the TRO; `list` lists the recorded
 performances.
+`-a` claims a performance attribute, and may be repeated. Given as a TROV type, such as
+`-a trov:InternetIsolation`, it is warranted by the TRS capability of the type TROV pairs
+with it. Given as `TYPE=CAPABILITY_ID`, it is warranted by that capability. A type the TRS
+declares under `trov:customTerm` (see [The TRS profile](#the-trs-profile)) needs this
+form, as TROV pairs it with no capability:
+
+```bash
+tro-utils --declaration my.jsonld performance add \
+  -m "Processing run" \
+  -a trov:InternetIsolation \
+  -a mytrs:AuditLogging=https://wholetale.org/capability/audit-logging
+```
+
 `-p` records, as `trov:procedure`, the `@id` of the operating procedure the performance
 followed, which the TRS must declare under `trov:hasOperatingProcedure`. `--command` records, as
 `trov:command`, the command that started the performance, as one string. It has no

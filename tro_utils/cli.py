@@ -100,6 +100,13 @@ def _parse_arrangement_ref(value: str) -> tuple[str, str | None]:
     return (arrangement_id, path or None)
 
 
+def _parse_attribute(value: str) -> str | tuple[str, str]:
+    """Parse ``TYPE`` or ``TYPE=CAPABILITY_ID`` into what
+    ``add_performance`` takes: the type, or a ``(type, capability_id)`` tuple."""
+    attribute_type, sep, capability_id = value.partition("=")
+    return (attribute_type, capability_id) if sep else attribute_type
+
+
 def _parse_extra_context_value(ctx, param, value):
     """Parse ``--extra-context`` values into a JSON-LD context dict.
 
@@ -969,12 +976,17 @@ def generate_report(ctx, template, output):
 @click.option(
     "--attribute",
     "-a",
-    type=click.Choice([cap.value for cap in TRPAttribute]),
+    type=click.STRING,
     required=False,
     multiple=True,
     help=(
-        "Transparency attribute claimed for the performance; the TRS must "
-        "declare the capability that warrants it. May be repeated."
+        "Transparency attribute claimed for the performance: TYPE or "
+        "TYPE=CAPABILITY_ID, naming the TRS capability that warrants it. "
+        f"TYPE is one TROV defines ({', '.join(TRPAttribute.values)}), "
+        "warranted by default by the TRS capability of the type TROV pairs "
+        "with it, or one the TRS declares under trov:customTerm as a "
+        "subclass of trov:TRPAttributeType, which needs CAPABILITY_ID. "
+        "May be repeated."
     ),
 )
 @click.option(
@@ -1034,7 +1046,7 @@ def performance_add(
         comment=comment,
         accessed_arrangement=[_parse_arrangement_ref(v) for v in accessed] or None,
         modified_arrangement=[_parse_arrangement_ref(v) for v in modified] or None,
-        attrs=attribute,
+        attrs=[_parse_attribute(v) for v in attribute],
         procedure=procedure,
         command=command,
     )

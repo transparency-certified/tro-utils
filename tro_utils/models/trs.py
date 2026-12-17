@@ -38,10 +38,23 @@ _TROV_FIELDS = {
     "trov:hasOperatingProcedure": "procedures",
     "trov:disclaimer": "disclaimer",
     "trov:limitation": "limitation",
+    "trov:customTerm": "custom_terms",
 }
 
 #: The one ``@type`` TROV gives an operating procedure.
 OPERATING_PROCEDURE = "trov:OperatingProcedure"
+
+#: The TROV class a custom capability type extends, under ``trov:customTerm``.
+CUSTOM_CAPABILITY_TYPE = "trov:TRSCapabilityType"
+#: The TROV class a custom performance attribute type extends.
+CUSTOM_PERFORMANCE_ATTRIBUTE_TYPE = "trov:TRPAttributeType"
+
+# What each kind of typed node may have as a custom type: one the TRS
+# declares as a subclass of this.  TROV lets nothing else be extended.
+_CUSTOM_TYPE_SUPERCLASSES = {
+    "capability": CUSTOM_CAPABILITY_TYPE,
+    "performance attribute": CUSTOM_PERFORMANCE_ATTRIBUTE_TYPE,
+}
 
 #: Used when a profile identifies the TRS neither by ``@id`` nor by a URL.
 UNIDENTIFIED_TRS_ID = "https://w3id.org/trace/tro-utils#unidentified-trs"
@@ -186,18 +199,66 @@ def validate_procedure_id(value: Any, source: str = "operating procedure @id") -
     )
 
 
+def _first_duplicate(ids: list[Any]) -> Any:
+    """Return the first of *ids* that appears twice, or ``None``."""
+    seen: set[Any] = set()
+    for id_ in ids:
+        if id_ in seen:
+            return id_
+        seen.add(id_)
+    return None
+
+
 def duplicate_procedure_id(procedures: list["OperatingProcedure"]) -> Any:
     """Return the first ``@id`` two of *procedures* share, or ``None``.
 
     The ids must already be valid (see :func:`validate_procedure_id`): none
     is a TROV term, so each is written one way only and compared as is.
     """
-    seen: set[str] = set()
-    for procedure in procedures:
-        if procedure.procedure_id in seen:
-            return procedure.procedure_id
-        seen.add(procedure.procedure_id)
-    return None
+    return _first_duplicate([procedure.procedure_id for procedure in procedures])
+
+
+def duplicate_custom_term_id(custom_terms: list["CustomTerm"]) -> Any:
+    """Return the first ``@id`` two of *custom_terms* share, or ``None``.
+
+    The ids must already be valid (see :meth:`CustomTerm.problems`): none
+    is a TROV term, so they are compared as written.
+    """
+    return _first_duplicate([term.term_id for term in custom_terms])
+
+
+def custom_type_problem(
+    type_: Any, role: str, custom_terms: list["CustomTerm"]
+) -> str | None:
+    """Return why *type_* may not be the ``@type`` of a *role*, or ``None``.
+
+    A TROV term is left to :func:`~tro_utils.models.vocabulary.validate_trov_types`.
+    Any other type is the TRS's own, and the TRACE Specification requires
+    it declared under ``trov:customTerm`` as a subclass of the TROV class
+    a *role* type extends.  Declarations are matched as written: one under
+    ``mytrs:`` does not declare the same term written in full.
+
+    Args:
+        type_: The ``@type`` of a capability or performance attribute.
+        role: ``"capability"`` or ``"performance attribute"``.
+        custom_terms: The TRS's ``trov:customTerm`` entries.
+    """
+    if is_trov_term(type_):
+        return None
+    superclass = _CUSTOM_TYPE_SUPERCLASSES[role]
+    declared = [term for term in custom_terms if term.term_id == type_]
+    if any(term.superclass == superclass for term in declared):
+        return None
+    if declared:
+        return (
+            f"{type_!r} is declared under trov:customTerm as a subclass of "
+            f"{declared[0].superclass!r}, not of {superclass!r}, which a "
+            f"{role} type extends"
+        )
+    return (
+        f"{type_!r} is not a {role} type TROV defines, nor one the TRS "
+        f"declares under trov:customTerm as a subclass of {superclass!r}"
+    )
 
 
 def _read_trov_terms(node: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -441,6 +502,107 @@ class OperatingProcedure(TROVModel):
 
 
 @dataclass
+class CustomTerm(TROVModel):
+    """A custom type a :class:`TrustedResearchSystem` declares under
+    ``trov:customTerm``.
+
+    A capability or performance attribute whose ``@type`` is not a TROV
+    term needs one, stating with ``rdfs:subClassOf`` which TROV class the
+    type extends: :data:`CUSTOM_CAPABILITY_TYPE` or
+    :data:`CUSTOM_PERFORMANCE_ATTRIBUTE_TYPE`.  Any other key is kept in
+    :attr:`extra_fields` and written back verbatim.
+    """
+
+    # As written; the custom type, e.g. "mytrs:CanProvideAuditLogging".
+    term_id: Any
+    # As written; a reference such as {"@id": "trov:TRSCapabilityType"}.
+    subclass_of: Any = None
+    extra_fields: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def superclass(self) -> str | None:
+        """The ``trov:`` name of the class ``rdfs:subClassOf`` refers to, or
+        ``None`` if it is not one reference."""
+        return compact_trov(reference_id(self.subclass_of))
+
+    def problems(self) -> list[str]:
+        """Return what keeps this declaration from conforming, if anything.
+
+        Its ``@id`` must be an absolute or compact IRI outside the TROV
+        namespace, and ``rdfs:subClassOf`` one reference to
+        ``trov:TRSCapabilityType`` or ``trov:TRPAttributeType``, as
+        tro-checks requires (``custom-terms-not-trov``,
+        ``custom-term-superclasses-extensible``).
+        """
+        problems = []
+        if iri_prefix(self.term_id) is None or is_trov_term(self.term_id):
+            problems.append(
+                f"@id must be an absolute IRI or a compact IRI outside the "
+                f"TROV namespace, e.g. 'mytrs:CanProvideAuditLogging'; got "
+                f"{self.term_id!r}"
+            )
+        if self.superclass not in _CUSTOM_TYPE_SUPERCLASSES.values():
+            problems.append(
+                f"rdfs:subClassOf must be one reference to "
+                f"{CUSTOM_CAPABILITY_TYPE!r} or "
+                f"{CUSTOM_PERFORMANCE_ATTRIBUTE_TYPE!r}, such as "
+                f'{{"@id": "{CUSTOM_CAPABILITY_TYPE}"}}; got {self.subclass_of!r}'
+            )
+        return problems
+
+    def validate(self) -> None:
+        """Raise if this declaration does not conform; see :meth:`problems`.
+
+        Raises:
+            ValueError: Naming the term and the first problem.
+        """
+        problems = self.problems()
+        if problems:
+            raise ValueError(f"custom term {self.term_id!r}: {problems[0]}")
+
+    # ------------------------------------------------------------------
+    # Convenience constructors
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def from_profile_entry(cls, data: Any) -> "CustomTerm":
+        """Build a declaration from one ``trov:customTerm`` profile entry.
+
+        Raises:
+            ValueError: If the entry does not conform; see :meth:`problems`.
+        """
+        if not isinstance(data, dict):
+            raise ValueError(
+                f"A TRS profile custom term is a node with an @id and "
+                f"rdfs:subClassOf; got {data!r}"
+            )
+        term = cls.from_jsonld(data)
+        term.validate()
+        return term
+
+    # ------------------------------------------------------------------
+    # JSON-LD serialisation
+    # ------------------------------------------------------------------
+
+    def to_jsonld(self) -> dict[str, Any]:
+        result: dict[str, Any] = {**self.extra_fields, "@id": self.term_id}
+        if self.subclass_of is not None:
+            result["rdfs:subClassOf"] = self.subclass_of
+        return result
+
+    @classmethod
+    def from_jsonld(cls, data: dict[str, Any]) -> "CustomTerm":
+        """Deserialise from a declaration, permissively; ``save()`` reports
+        a declaration that does not conform."""
+        known = {"@id", "rdfs:subClassOf"}
+        return cls(
+            term_id=data.get("@id"),
+            subclass_of=data.get("rdfs:subClassOf"),
+            extra_fields={k: v for k, v in data.items() if k not in known},
+        )
+
+
+@dataclass
 class TRSCapability(TROVModel):
     """A single capability declared by a :class:`TrustedResearchSystem`.
 
@@ -473,7 +635,9 @@ class TRSCapability(TROVModel):
         Raises:
             ValueError: If a stated ``@id`` cannot identify a capability, or if
                 the entry has no usable ``@type`` -- among them a ``trov:``
-                type TROV does not define as a capability.
+                type TROV does not define as a capability.  A type of the
+                TRS's own is checked against its ``trov:customTerm`` by
+                :meth:`TrustedResearchSystem.from_profile`.
         """
         from tro_utils import TROVCapability  # avoid circular at module level
 
@@ -540,11 +704,16 @@ class TrustedResearchSystem(TROVModel):
     public_key: str | None = None
     capabilities: list[TRSCapability] = field(default_factory=list)
     procedures: list[OperatingProcedure] = field(default_factory=list)
-    # Entries of trov:hasCapability and trov:hasOperatingProcedure in a
-    # loaded declaration that are not nodes -- a bare IRI, say.  Kept so
-    # that save() reports them rather than dropping them unseen.
+    # The custom capability and performance attribute types the TRS
+    # declares under trov:customTerm.
+    custom_terms: list[CustomTerm] = field(default_factory=list)
+    # Entries of trov:hasCapability, trov:hasOperatingProcedure and
+    # trov:customTerm in a loaded declaration that are not nodes -- a bare
+    # IRI, say.  Kept so that save() reports them rather than dropping them
+    # unseen.
     unreadable_capabilities: list[Any] = field(default_factory=list)
     unreadable_procedures: list[Any] = field(default_factory=list)
+    unreadable_custom_terms: list[Any] = field(default_factory=list)
     # trov:disclaimer and trov:limitation, as written: what the TRS does not
     # claim, as one string, and what it does not enforce or record, an
     # array of one string per limitation.  See statement_problem().
@@ -574,8 +743,8 @@ class TrustedResearchSystem(TROVModel):
             profile: Dict with optional keys ``@id``, ``schema:name``,
                 ``schema:description``, ``trov:publicKey``,
                 ``trov:hasCapability``, ``trov:hasOperatingProcedure``,
-                ``trov:disclaimer``, ``trov:limitation``, plus any
-                vendor-specific fields.
+                ``trov:customTerm``, ``trov:disclaimer``,
+                ``trov:limitation``, plus any vendor-specific fields.
             trs_id: Overrides the ``@id`` carried by *profile*.
 
         Returns:
@@ -583,8 +752,10 @@ class TrustedResearchSystem(TROVModel):
 
         Raises:
             ValueError: If *profile* is not a dict, if the resolved
-                identifier does not conform, if a capability or operating
-                procedure does not, or if
+                identifier does not conform, if a capability, operating
+                procedure or custom term does not, if a capability's type
+                is neither TROV's nor declared as a custom capability type
+                (see :func:`custom_type_problem`), or if
                 ``trov:disclaimer`` or ``trov:limitation`` does not -- see
                 :func:`trov_fields_problem`.
         """
@@ -598,6 +769,10 @@ class TrustedResearchSystem(TROVModel):
         procedures = [
             OperatingProcedure.from_profile_entry(entry)
             for entry in as_list(values.get("trov:hasOperatingProcedure"))
+        ]
+        custom_terms = [
+            CustomTerm.from_profile_entry(entry)
+            for entry in as_list(values.get("trov:customTerm"))
         ]
         disclaimer = values.get("trov:disclaimer")
         limitation = values.get("trov:limitation")
@@ -616,6 +791,19 @@ class TrustedResearchSystem(TROVModel):
                 f"The TRS profile declares operating procedure "
                 f"{duplicate!r} more than once"
             )
+        duplicate = duplicate_custom_term_id(custom_terms)
+        if duplicate is not None:
+            raise ValueError(
+                f"The TRS profile declares custom term {duplicate!r} more than once"
+            )
+        for capability in capabilities:
+            problem = custom_type_problem(
+                capability.capability_type, "capability", custom_terms
+            )
+            if problem is not None:
+                raise ValueError(
+                    f"TRS profile capability {capability.capability_id!r}: {problem}"
+                )
         return cls(
             trs_id=cls._resolve_profile_id(profile, trs_id),
             name=profile.get("schema:name", ""),
@@ -623,6 +811,7 @@ class TrustedResearchSystem(TROVModel):
             public_key=values.get("trov:publicKey"),
             capabilities=capabilities,
             procedures=procedures,
+            custom_terms=custom_terms,
             disclaimer=disclaimer,
             limitation=limitation,
             extra_fields=extra,
@@ -641,6 +830,7 @@ class TrustedResearchSystem(TROVModel):
             ),
             "trov:disclaimer": self.disclaimer is not None,
             "trov:limitation": self.limitation is not None,
+            "trov:customTerm": bool(self.custom_terms or self.unreadable_custom_terms),
         }
         return trov_fields_problem(
             self.extra_fields, given, self.disclaimer, self.limitation
@@ -692,6 +882,11 @@ class TrustedResearchSystem(TROVModel):
                 *(procedure.to_jsonld() for procedure in self.procedures),
                 *self.unreadable_procedures,
             ]
+        if self.custom_terms or self.unreadable_custom_terms:
+            result["trov:customTerm"] = [
+                *(term.to_jsonld() for term in self.custom_terms),
+                *self.unreadable_custom_terms,
+            ]
         if self.name:
             result["schema:name"] = self.name
         if self.description:
@@ -727,6 +922,7 @@ class TrustedResearchSystem(TROVModel):
             for entry in entries
             if isinstance(entry, dict)
         ]
+        term_entries = as_list(values.get("trov:customTerm"))
         extra = {
             k: v for k, v in data.items() if k not in _KNOWN_TRS_KEYS and k not in read
         }
@@ -739,10 +935,18 @@ class TrustedResearchSystem(TROVModel):
             public_key=values.get("trov:publicKey"),
             capabilities=capabilities,
             procedures=procedures,
+            custom_terms=[
+                CustomTerm.from_jsonld(entry)
+                for entry in term_entries
+                if isinstance(entry, dict)
+            ],
             unreadable_capabilities=[
                 c for c in capability_entries if not isinstance(c, dict)
             ],
             unreadable_procedures=[e for e in entries if not isinstance(e, dict)],
+            unreadable_custom_terms=[
+                e for e in term_entries if not isinstance(e, dict)
+            ],
             # Read as written; save() reports a value that is not a string.
             disclaimer=values.get("trov:disclaimer"),
             limitation=values.get("trov:limitation"),

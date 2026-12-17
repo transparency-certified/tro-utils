@@ -24,7 +24,7 @@ It uses the `Click` library to define commands and options. Here's a summary of 
 
    - `composition`: Manages compositions in the TRO. It has a subcommand `info` that gets info about the current composition.
 
-   - `performance`: Manages performances in the TRO. Subcommands: `add` (adds a performance to the TRO; `-p` names the TRS operating procedure it followed and `--command` records the command that started it) and `list` (lists the performances recorded in the TRO; `-v` also shows start/end times, the procedure and command, accessed and contributed arrangements with their mount paths, and performance attributes).
+   - `performance`: Manages performances in the TRO. Subcommands: `add` (adds a performance to the TRO; `-a` claims an attribute, a type TROV defines or one the TRS declares under `trov:customTerm`, and `-a TYPE=CAPABILITY_ID` names the capability that warrants it; `-p` names the TRS operating procedure it followed and `--command` records the command that started it) and `list` (lists the performances recorded in the TRO; `-v` also shows start/end times, the procedure and command, accessed and contributed arrangements with their mount paths, and performance attributes).
 
    - `attribute`: Manages TRO attributes, transparency claims about the TRO as a whole, recorded under `trov:hasAttribute`. Subcommands: `add` (records an attribute, warranted as TROV says for its type: by a TRS capability of the type TROV pairs with it, found by default or named with `-w`, or, for `trov:IdentifiesAllInputData`, by the performance attributes named with `-w`) and `list` (lists the attributes with their warrants).
 
@@ -160,8 +160,24 @@ allow:
 - **A capability or attribute with a TROV type TROV 0.2 does not define for it
   cannot be saved**, whether written as a `trov:` name or as a full IRI. A TRS
   profile listing `trov:CanDetectInternetAccess`, say, is refused as soon as it
-  is loaded, before anything is hashed. Types under the TRS's own prefix are
-  not checked.
+  is loaded, before anything is hashed.
+- **A capability or performance attribute of a type of the TRS's own needs
+  that type declared under the TRS's `trov:customTerm`**, as the TRACE
+  Specification requires: `{"@id": "mytrs:CanProvideAuditLogging",
+  "rdfs:subClassOf": {"@id": "trov:TRSCapabilityType"}}` for a capability
+  type, or `trov:TRPAttributeType` for a performance attribute type. A TRS
+  profile with an undeclared custom capability type is refused when it
+  loads; a declaration with an undeclared custom capability or performance
+  attribute type loads but cannot be saved. The declaration is matched as
+  written, so `mytrs:CanProvideAuditLogging` does not declare the same type
+  written in full. Each entry's `@id` must be an absolute or compact IRI
+  outside TROV, and its `rdfs:subClassOf` one reference to one of those two
+  classes; no two may share an `@id`. `performance add -a` now records a
+  custom-typed attribute, given its warrant as
+  `-a mytrs:AuditLogging=https://trs.example.org/capability/audit-logging`;
+  a TROV type may name its warrant the same way, which picks among several
+  capabilities of the paired type. TRO attribute types stay TROV's own: the
+  specification gives no way to declare a custom one.
 - **`performance add -a` accepts only the seven TRP attribute types TROV
   defines.** TRO-level attributes (`trov:InputsExcluded`,
   `trov:OutputsExcluded`, `trov:AllInputDataIncludedInTROPackage`,
@@ -260,6 +276,9 @@ allow:
     `command`. `add_performance`, on both `TransparentResearchObject` and
     `TRO`, takes `procedure` and `command`, and refuses them in
     `extra_attributes`, where they could previously be passed.
+  - `TrustedResearchSystem.custom_terms` holds the new `CustomTerm` models.
+    An item of `add_performance`'s `attrs` may be a `(type, capability_id)`
+    tuple naming the attribute's warrant.
 
 ## Upgrading to 0.7.0
 

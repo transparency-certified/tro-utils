@@ -6,6 +6,7 @@ import pytest
 
 from tro_utils import TROAttributeType
 from tro_utils.models import (
+    CustomTerm,
     TimeStampingAuthority,
     TransparentResearchObject,
     TRSCapability,
@@ -262,13 +263,19 @@ class TestTransparentResearchObject:
 
         assert trp.attributes[0].warranted_by_id == "https://trs.example.org/net"
 
-    def test_save_accepts_custom_types(self, tmp_path):
-        """Types under the TRS's own prefix are not TROV's to check."""
+    def test_save_accepts_declared_custom_types(self, tmp_path):
+        """Types under the TRS's own prefix are not TROV's to check, once
+        the TRS declares them under trov:customTerm."""
         tro = self._make_tro()
         tro.trs.capabilities = [
             TRSCapability(
                 capability_id="https://trs.example.org/audit",
                 capability_type="mytrs:CanProvideAuditLogging",
+            )
+        ]
+        tro.trs.custom_terms = [
+            CustomTerm(
+                "mytrs:CanProvideAuditLogging", {"@id": "trov:TRSCapabilityType"}
             )
         ]
         tro.trs.trs_id = "https://trs.example.org/"

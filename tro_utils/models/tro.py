@@ -28,6 +28,8 @@ from .performance import (
 )
 from .trs import (
     TrustedResearchSystem,
+    custom_type_problem,
+    duplicate_custom_term_id,
     duplicate_procedure_id,
     iri_prefix,
     validate_capability_id,
@@ -276,7 +278,10 @@ class TransparentResearchObject(TROVModel):
             ValueError: If the TRS ``@id``, a capability ``@id``, or a
                 performance attribute's ``trov:warrantedBy`` does not conform,
                 if a capability or attribute has a ``trov:`` type TROV does
-                not define for it, if an operating procedure does not
+                not define for it, if a capability or performance attribute
+                has a type of the TRS's own that the TRS does not declare
+                under ``trov:customTerm``, or a custom term does not
+                conform, if an operating procedure does not
                 conform or a performance's ``trov:procedure`` names none of
                 the TRS's, if the TRS's ``trov:disclaimer`` or
                 ``trov:limitation`` does not conform, if the extra context
@@ -291,6 +296,7 @@ class TransparentResearchObject(TROVModel):
         self._validate_trs_fields()
         self._validate_capability_references()
         self._validate_trov_types()
+        self._validate_custom_types()
         self._validate_performance_attribute_warrants()
         self._validate_attribute_warrants()
         self._validate_procedures()
@@ -357,6 +363,45 @@ class TransparentResearchObject(TROVModel):
         ]
         for role, defined, type_ in typed:
             validate_trov_types(type_, defined, role)
+
+    def _validate_custom_types(self) -> None:
+        """Check the TRS's ``trov:customTerm`` entries, and that every
+        capability and performance attribute type not TROV's is declared
+        there, as a profile is checked when it loads.
+
+        Raises:
+            ValueError: If a custom term does not conform, two share an
+                ``@id``, or a type of the TRS's own is not declared as one
+                its node may have; see
+                :func:`~tro_utils.models.trs.custom_type_problem`.
+        """
+        if self.trs.unreadable_custom_terms:
+            raise ValueError(
+                f"trov:customTerm entry {self.trs.unreadable_custom_terms[0]!r} "
+                f"is not a node, such as "
+                f'{{"@id": "mytrs:CanProvideAuditLogging", '
+                f'"rdfs:subClassOf": {{"@id": "trov:TRSCapabilityType"}}}}'
+            )
+        for term in self.trs.custom_terms:
+            term.validate()
+        duplicate = duplicate_custom_term_id(self.trs.custom_terms)
+        if duplicate is not None:
+            raise ValueError(
+                f"The TRS declares custom term {duplicate!r} more than once"
+            )
+        typed = [
+            (cap.capability_id, "capability", cap.capability_type)
+            for cap in self.trs.capabilities
+        ]
+        typed += [
+            (attr.attribute_id, "performance attribute", attr.attribute_type)
+            for perf in self.performances
+            for attr in perf.attributes
+        ]
+        for id_, role, type_ in typed:
+            problem = custom_type_problem(type_, role, self.trs.custom_terms)
+            if problem is not None:
+                raise ValueError(f"{id_}: {problem}")
 
     # ------------------------------------------------------------------
     # High-level mutation helpers
@@ -453,8 +498,14 @@ class TransparentResearchObject(TROVModel):
                 A single value or a list is accepted.
             modified_arrangement: Output arrangement(s).  Same flexible input
                 as *accessed_arrangement*.
-            attrs: List of :class:`~tro_utils.TRPAttribute` members (or their
-                string values) to record as performance attributes.
+            attrs: The performance attributes to record.  Each is a
+                :class:`~tro_utils.TRPAttribute` member or its value, or a
+                type of the TRS's own declared under ``trov:customTerm`` as
+                a subclass of ``trov:TRPAttributeType``; or a ``(type,
+                capability_id)`` tuple naming the TRS capability that
+                warrants it.  A TROV type is warranted by default by the
+                first capability of the type TROV pairs with it; a custom
+                type has no default.
             extra_attributes: Additional raw key/value pairs to merge into the
                 performance JSON-LD (for forward compatibility).
             procedure: The ``@id`` of the TRS's operating procedure the
@@ -468,9 +519,12 @@ class TransparentResearchObject(TROVModel):
         Raises:
             ValueError: If the TRS's TROV properties do not conform, if a
                 referenced arrangement does not exist, if a required TRS
-                capability is missing, if *procedure* is not an
-                operating procedure of the TRS, or if *command* is not a
-                string.
+                capability is missing, if an attribute type is neither
+                TROV's nor declared by the TRS, if a custom type is given
+                no warrant, if a warrant is not a capability of the TRS
+                of the type TROV pairs with the attribute, if *procedure*
+                is not an operating procedure of the TRS, or if *command*
+                is not a string.
         """
         from tro_utils import (
             TRPAttribute,
@@ -554,27 +608,61 @@ class TransparentResearchObject(TROVModel):
 
         performance_attributes: list[PerformanceAttribute] = []
         for i, attr in enumerate(attrs):
+            warrant = None
+            if isinstance(attr, tuple):
+                attr, warrant = attr
             # An enum member is checked too: a TROAttributeType describes
             # the TRO as a whole, not a performance.
             value = compact_trov(attr.value if isinstance(attr, Enum) else attr)
-            if value not in TRPAttribute:
-                raise ValueError(
-                    f"{value!r} is not a performance attribute type; TROV "
-                    f"defines {', '.join(TRPAttribute.values)}"
+            if is_trov_term(value):
+                if value not in TRPAttribute:
+                    raise ValueError(
+                        f"{value!r} is not a performance attribute type; TROV "
+                        f"defines {', '.join(TRPAttribute.values)}"
+                    )
+                warranting = TROVCapability.translate(TRPAttribute(value)).value
+                capability_ids = self._capability_ids_of_type(warranting)
+                if not capability_ids:
+                    raise ValueError(
+                        f"Capability {warranting!r} required for attribute "
+                        f"{value!r} but not present in TRS capabilities: "
+                        f"{[cap.capability_id for cap in self.trs.capabilities]}"
+                    )
+            else:
+                problem = custom_type_problem(
+                    value, "performance attribute", self.trs.custom_terms
                 )
-            attr = TRPAttribute(value)
-            cap = TROVCapability.translate(attr)
-            capability_ids = self._capability_ids_of_type(cap.value)
-            if not capability_ids:
-                raise ValueError(
-                    f"Capability {cap.value!r} required for attribute {attr.value!r} "
-                    f"but not present in TRS capabilities: "
-                    f"{[cap.capability_id for cap in self.trs.capabilities]}"
-                )
+                if problem is not None:
+                    raise ValueError(problem)
+                if warrant is None:
+                    raise ValueError(
+                        f"{value!r} is a performance attribute type of the "
+                        f"TRS's own, which TROV pairs with no capability; "
+                        f"name the TRS capability that warrants it"
+                    )
+                warranting = None
+                capability_ids = [cap.capability_id for cap in self.trs.capabilities]
+            if warrant is not None:
+                # Recorded as the capability's own @id, however it was written.
+                by_key = {compact_trov(id_): id_ for id_ in capability_ids}
+                if compact_trov(warrant) not in by_key:
+                    if warranting is not None and (
+                        compact_trov(warrant) in self._capabilities_by_id()
+                    ):
+                        raise ValueError(
+                            f"{warrant!r} is not a {warranting!r} capability, "
+                            f"which is what warrants {value!r}"
+                        )
+                    raise ValueError(
+                        f"{warrant!r} is not a capability of the TRS; it "
+                        f"declares "
+                        f"{[cap.capability_id for cap in self.trs.capabilities]}"
+                    )
+                capability_ids = [by_key[compact_trov(warrant)]]
             performance_attributes.append(
                 PerformanceAttribute(
                     attribute_id=f"{performance_id}/attribute/{i}",
-                    attribute_type=attr.value,
+                    attribute_type=value,
                     warranted_by_id=capability_ids[0],
                 )
             )
