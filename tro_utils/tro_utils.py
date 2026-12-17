@@ -27,7 +27,7 @@ from .models import TransparentResearchObject
 from .models.tro import GPG_SIGNING, validate_extra_context
 from .models.agent import ORGANIZATION, Agent
 from .models.trs import TrustedResearchSystem
-from .models.vocabulary import as_list, compact_trov
+from .models.vocabulary import as_list, compact_trov, trov_keys
 from .trs_keys import TRSKeyList, normalize_fingerprint
 
 #: TRACE logo shown in report headers, bundled so reports don't depend on a
@@ -835,6 +835,15 @@ class TRO:
     # Report generation
     # ------------------------------------------------------------------
 
+    def _trs_statement_texts(self, term):
+        """Return the text of every value the TRS's declaration gives for
+        *term*, ``trov:disclaimer`` or ``trov:limitation``, under every key
+        naming it; see :func:`_literal_texts`."""
+        trs = self._model.trs.to_jsonld()
+        return [
+            text for key in trov_keys(trs, term) for text in _literal_texts(trs[key])
+        ]
+
     def generate_report(self, template, report):
         graph = self.data["@graph"][0]
         artifact_lookup = {a.artifact_id: a for a in self._model.composition.artifacts}
@@ -944,10 +953,11 @@ class TRO:
                 for cap in self._model.trs.capabilities
             ],
             "procedures": procedures,
-            # Strings once saved, but a loaded declaration may hold anything
-            # until then; any value is shown as text.
-            "disclaimer": _literal_texts(self._model.trs.disclaimer),
-            "limitations": _literal_texts(self._model.trs.limitation),
+            # As the declaration states them, under any spelling: a loaded
+            # one may give a statement twice, or in a form save() refuses,
+            # and the report must not hide what it signs.
+            "disclaimer": self._trs_statement_texts("trov:disclaimer"),
+            "limitations": self._trs_statement_texts("trov:limitation"),
             "attributes": [
                 {
                     "type": compact_trov(attr.attribute_type),

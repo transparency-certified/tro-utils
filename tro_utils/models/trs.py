@@ -13,6 +13,8 @@ from .vocabulary import (
     is_trov_term,
     reference_id,
     single_type,
+    read_trov_key,
+    trov_key_problem,
     trov_keys,
     validate_trov_types,
 )
@@ -197,18 +199,54 @@ def _read_statements(node: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Return ``trov:disclaimer`` and ``trov:limitation`` from *node*, by
     their ``trov:`` names, and the keys they were read from.
 
-    Each is read whether written as a ``trov:`` name or as a full IRI.  One
-    given under both spellings is not read: it stays among the TRS's other
-    keys, where ``save()`` reports it.
+    Each is read whether written as a ``trov:`` name or as a full IRI; see
+    :func:`~tro_utils.models.vocabulary.read_trov_key`.  One given under
+    both spellings, or under another TROV version's namespace, is not read:
+    it stays among the TRS's other keys, and :func:`statements_problem`
+    reports it.
+
+    A value of ``null`` (``None``) is read as absent, and so is dropped:
+    JSON-LD ignores a property whose value is ``null``.
     """
     values: dict[str, Any] = {}
     read: list[str] = []
     for term in _STATEMENT_TERMS:
-        keys = trov_keys(node, term)
-        if len(keys) == 1:
-            values[term] = node[keys[0]]
-            read.append(keys[0])
+        key, value = read_trov_key(node, term)
+        if key is not None:
+            values[term] = value
+            read.append(key)
     return values, read
+
+
+def statements_problem(
+    rest: dict[str, Any], disclaimer: Any, limitation: Any
+) -> str | None:
+    """Return everything wrong with a TRS's ``trov:disclaimer`` and
+    ``trov:limitation``, in one message, or ``None``.
+
+    This is the check a profile gets when it loads and a TRS gets on save.
+
+    Args:
+        rest: The TRS's keys other than those the two were read from (see
+            :func:`_read_statements`); a key there naming either is given
+            twice, under another TROV version, or outside its typed field.
+        disclaimer: The ``trov:disclaimer`` value as written, or ``None``.
+        limitation: The ``trov:limitation`` value as written, or ``None``.
+    """
+    problems = []
+    for term, value in zip(_STATEMENT_TERMS, (disclaimer, limitation)):
+        problem = trov_key_problem(rest, term, value is not None)
+        if problem is None and trov_keys(rest, term):
+            problem = (
+                f"{term} is in extra_fields; set "
+                f"TrustedResearchSystem.{term[len('trov:'):]} instead"
+            )
+        if problem is not None:
+            problems.append(problem)
+    problem = statement_problem(disclaimer, limitation)
+    if problem is not None:
+        problems.append(problem)
+    return "; ".join(problems) or None
 
 
 def statement_problem(disclaimer: Any, limitation: Any) -> str | None:
@@ -225,7 +263,9 @@ def statement_problem(disclaimer: Any, limitation: Any) -> str | None:
     A blank disclaimer, an empty array, or a blank limitation is refused
     too: the report leaves blanks out, so a signed declaration would say
     something its report does not show.  A TRS with nothing to state
-    leaves the property out.
+    leaves the property out.  So is a limitation given twice: the array is
+    a set in RDF, so the declaration's graph holds it once while the
+    report would list it twice.
 
     Args:
         disclaimer: The ``trov:disclaimer`` value as written, or ``None``.
@@ -252,6 +292,8 @@ def statement_problem(disclaimer: Any, limitation: Any) -> str | None:
             f"trov:limitation must be an array of non-blank strings, one per "
             f"limitation, even when there is one; got {limitation!r}"
         )
+    elif limitation is not None and len(set(limitation)) < len(limitation):
+        problems.append(f"trov:limitation repeats a limitation; got {limitation!r}")
     return "; ".join(problems) or None
 
 
@@ -522,8 +564,7 @@ class TrustedResearchSystem(TROVModel):
             ValueError: If the resolved identifier does not conform, if a
                 capability or operating procedure does not, or if
                 ``trov:disclaimer`` or ``trov:limitation`` does not -- see
-                :func:`statement_problem` -- or either is given both as a
-                ``trov:`` name and as a full IRI.
+                :func:`statements_problem`.
         """
         capabilities = [
             TRSCapability.from_profile_entry(cap)
@@ -533,14 +574,15 @@ class TrustedResearchSystem(TROVModel):
             OperatingProcedure.from_profile_entry(entry)
             for entry in as_list(profile.get("trov:hasOperatingProcedure"))
         ]
-        for term in _STATEMENT_TERMS:
-            keys = trov_keys(profile, term)
-            if len(keys) > 1:
-                raise ValueError(f"TRS profile gives {term} more than once: {keys}")
         statements, read = _read_statements(profile)
         disclaimer = statements.get("trov:disclaimer")
         limitation = statements.get("trov:limitation")
-        problem = statement_problem(disclaimer, limitation)
+        extra = {
+            k: v
+            for k, v in profile.items()
+            if k not in _KNOWN_TRS_KEYS and k not in read
+        }
+        problem = statements_problem(extra, disclaimer, limitation)
         if problem is not None:
             raise ValueError(f"TRS profile {problem}")
         duplicate = duplicate_procedure_id(procedures)
@@ -549,11 +591,6 @@ class TrustedResearchSystem(TROVModel):
                 f"The TRS profile declares operating procedure "
                 f"{duplicate!r} more than once"
             )
-        extra = {
-            k: v
-            for k, v in profile.items()
-            if k not in _KNOWN_TRS_KEYS and k not in read
-        }
         return cls(
             trs_id=cls._resolve_profile_id(profile, trs_id),
             name=profile.get("schema:name", ""),

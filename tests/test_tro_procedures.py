@@ -21,6 +21,7 @@ from tro_utils.tro_utils import (
 
 TRS_ID = "https://trs.example.org/"
 TROV = "https://w3id.org/trace/trov/0.2#"
+TROV_0_1 = "https://w3id.org/trace/trov/0.1#"
 RUN = "https://trs.example.org/isolated-container-run"
 DOCS = "https://docs.example.org/procedures/container-run"
 # RUN as the report shows it, every punctuation character escaped.
@@ -255,7 +256,7 @@ class TestDisclaimerAndLimitation:
     def test_both_spellings_in_profile_refused(self, term):
         value = PROFILE[term]
 
-        with pytest.raises(ValueError, match=f"gives {term} more than once"):
+        with pytest.raises(ValueError, match=f"{term} is given more than once"):
             TrustedResearchSystem.from_profile(
                 {term: value, TROV + term[len("trov:") :]: value}
             )
@@ -279,11 +280,65 @@ class TestDisclaimerAndLimitation:
 
         tro = TransparentResearchObject.from_jsonld(data)
 
-        # Neither is read, so neither is checked or shown; both are kept.
+        # Neither is read into the typed field; both are kept as written.
         assert getattr(tro.trs, term[len("trov:") :]) is None
         assert set(tro.trs.extra_fields) == {term, TROV + term[len("trov:") :]}
         with pytest.raises(ValueError, match=f"TRS {term} is given more than once"):
             tro.save(tmp_path / "tro.jsonld")
+
+    def test_other_trov_version_refused_in_profile(self):
+        with pytest.raises(ValueError, match="is not a term of TROV 0.2"):
+            TrustedResearchSystem.from_profile({TROV_0_1 + "limitation": ["No GPU"]})
+
+    def test_other_trov_version_loads_but_is_not_saved(self, tmp_path):
+        data = _make_tro().to_jsonld()
+        trs = data["@graph"][0]["trov:wasAssembledBy"]
+        trs[TROV_0_1 + "limitation"] = trs.pop("trov:limitation")
+
+        tro = TransparentResearchObject.from_jsonld(data)
+
+        assert tro.trs.limitation is None
+        assert TROV_0_1 + "limitation" in tro.trs.extra_fields
+        with pytest.raises(ValueError, match="is not a term of TROV 0.2"):
+            tro.save(tmp_path / "tro.jsonld")
+
+    def test_repeated_limitation_refused(self):
+        with pytest.raises(ValueError, match="repeats a limitation"):
+            TrustedResearchSystem.from_profile({"trov:limitation": ["a", "a"]})
+
+    def test_key_and_value_problems_reported_together(self):
+        with pytest.raises(ValueError) as err:
+            TrustedResearchSystem.from_profile(
+                {
+                    "trov:disclaimer": "x",
+                    TROV + "disclaimer": "x",
+                    "trov:limitation": "No GPU",
+                }
+            )
+
+        assert "trov:disclaimer is given more than once" in str(err.value)
+        assert "trov:limitation must be an array" in str(err.value)
+
+    @pytest.mark.parametrize("key", ["trov:disclaimer", TROV + "limitation"])
+    def test_null_profile_value_dropped(self, key):
+        trs = TrustedResearchSystem.from_profile({key: None})
+
+        assert trs.disclaimer is None and trs.limitation is None
+        assert trs.extra_fields == {}
+        assert key not in trs.to_jsonld()
+
+    def test_null_declaration_value_dropped(self, tmp_path):
+        # JSON-LD ignores a property whose value is null, so this is dropped
+        # rather than refused.
+        data = _make_tro().to_jsonld()
+        data["@graph"][0]["trov:wasAssembledBy"]["trov:disclaimer"] = None
+        path = tmp_path / "tro.jsonld"
+
+        TransparentResearchObject.from_jsonld(data).save(path)
+
+        written = json.loads(path.read_text())["@graph"][0]["trov:wasAssembledBy"]
+        assert "trov:disclaimer" not in written
+        assert written["trov:limitation"] == PROFILE["trov:limitation"]
 
     def test_statement_in_extra_fields_not_saved(self, tmp_path):
         tro = _make_tro({"@id": TRS_ID})
@@ -518,6 +573,17 @@ class TestSave:
         with pytest.raises(ValueError, match=f"trov:{term} is given more than once"):
             tro.save(tmp_path / "tro.jsonld")
 
+    def test_procedure_under_other_trov_version_is_not_saved(self, tmp_path):
+        def edit(graph):
+            perf = graph["trov:hasPerformance"][0]
+            perf[TROV_0_1 + "procedure"] = perf.pop("trov:procedure")
+
+        tro = self._loaded(edit)
+
+        assert tro.performances[0].procedure_id is None
+        with pytest.raises(ValueError, match="trp/0: .* is not a term of TROV 0.2"):
+            tro.save(tmp_path / "tro.jsonld")
+
     def test_full_iri_procedure_naming_nothing_is_not_saved(self, tmp_path):
         def edit(graph):
             perf = graph["trov:hasPerformance"][0]
@@ -741,6 +807,27 @@ class TestReport:
 
         report = self._report(tmp_path, path)
 
+        assert "### Limitations\n\n- No GPU\n" in report
+
+    @pytest.mark.parametrize("other", [TROV, TROV_0_1])
+    def test_statement_under_any_spelling_shown(self, tmp_path, other):
+        # Given twice, or under TROV 0.1, it can't be saved again; but the
+        # declaration was signed with it, so the report must show it.
+        path = tmp_path / "tro.jsonld"
+        TRO(filepath=str(path)).save()
+        data = json.loads(path.read_text())
+        data["@graph"][0]["trov:wasAssembledBy"].update(
+            {
+                "trov:disclaimer": "First",
+                other + "disclaimer": "Second",
+                other + "limitation": ["No GPU"],
+            }
+        )
+        path.write_text(json.dumps(data))
+
+        report = self._report(tmp_path, path)
+
+        assert "### Disclaimer\n\nFirst\n\nSecond\n" in report
         assert "### Limitations\n\n- No GPU\n" in report
 
     def test_language_tagged_values_shown_as_text(self, tmp_path):

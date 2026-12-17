@@ -98,16 +98,18 @@ the report:
 ```
 
 The disclaimer is one string. The limitations are an array of strings, one per
-limitation, even when there is only one. Neither may be blank, and the array
-may not be empty: a TRS with nothing to state leaves the property out. Either
-may be written as a `trov:` name or as a full IRI, but not both. A profile
-giving either in another form, such as a bare string for
-`trov:limitation` or a language-tagged `{"@value": ..., "@language": ...}`,
-is refused when it loads, and a declaration holding one loads but cannot be
-saved. TROV defines both, but the TRACE Specification does not describe them
-yet (see
-[trace-specification#37](https://github.com/transparency-certified/trace-specification/issues/37)),
-so tro-utils follows tro-checks, which refuses those forms.
+limitation, even when there is only one. TROV defines both, but the TRACE
+Specification does not describe them yet (see
+[trace-specification#55](https://github.com/transparency-certified/trace-specification/issues/55)),
+so tro-utils follows tro-checks, which refuses a bare string for
+`trov:limitation` and a language-tagged `{"@value": ..., "@language": ...}` in
+either. tro-utils also refuses a blank disclaimer, an empty array, and a blank
+or repeated limitation: a TRS with nothing to state leaves the property out.
+Either may be written as a `trov:` name or as a full IRI, but not both, and not
+under another TROV version's namespace. A profile breaking any of this is
+refused when it loads, and a declaration that does loads but cannot be saved.
+A `null` value is dropped, in a profile or a declaration, as JSON-LD ignores a
+property whose value is `null`.
 
 A bare relative reference such as `"trs"` does not qualify — it resolves
 against whichever document happens to contain it — and is rejected rather than
