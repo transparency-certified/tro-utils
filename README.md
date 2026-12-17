@@ -165,7 +165,8 @@ allow:
   that type declared under the TRS's `trov:customTerm`**, as the TRACE
   Specification requires: `{"@id": "mytrs:CanProvideAuditLogging",
   "rdfs:subClassOf": {"@id": "trov:TRSCapabilityType"}}` for a capability
-  type, or `trov:TRPAttributeType` for a performance attribute type. A TRS
+  type, or `trov:TRPAttributeType` for a performance attribute type. A
+  capability of a custom type needs an `@id` other than the type's. A TRS
   profile with an undeclared custom capability type is refused when it
   loads; a declaration with an undeclared custom capability or performance
   attribute type loads but cannot be saved. The declaration is matched as

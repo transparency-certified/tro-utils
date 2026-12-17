@@ -176,6 +176,34 @@ class TestProfile:
                 }
             )
 
+    def test_custom_typed_capability_needs_an_id(self):
+        with pytest.raises(
+            ValueError, match="'mytrs:CanProvideAuditLogging' needs an @id"
+        ):
+            TrustedResearchSystem.from_profile(
+                {
+                    **PROFILE,
+                    "trov:hasCapability": [{"@type": "mytrs:CanProvideAuditLogging"}],
+                }
+            )
+
+    def test_capability_with_the_id_of_a_custom_term_is_refused(self):
+        with pytest.raises(
+            ValueError,
+            match="capability 'mytrs:CanProvideAuditLogging' has the @id of a custom",
+        ):
+            TrustedResearchSystem.from_profile(
+                {
+                    **PROFILE,
+                    "trov:hasCapability": [
+                        {
+                            "@id": "mytrs:CanProvideAuditLogging",
+                            "@type": "mytrs:CanProvideAuditLogging",
+                        }
+                    ],
+                }
+            )
+
     def test_declaration_is_matched_as_written(self):
         """A prefix cannot be expanded without the declaration's context."""
         profile = {
@@ -231,6 +259,17 @@ class TestSave:
             (
                 [ATTRIBUTE_TERM],
                 f"{AUDIT_CAP}: 'mytrs:CanProvideAuditLogging' is not a capability type",
+            ),
+            (
+                [
+                    CAPABILITY_TERM,
+                    ATTRIBUTE_TERM,
+                    {
+                        "@id": AUDIT_CAP,
+                        "rdfs:subClassOf": {"@id": "trov:TRSCapabilityType"},
+                    },
+                ],
+                f"Capability '{AUDIT_CAP}' has the @id of a custom term",
             ),
             (
                 [CAPABILITY_TERM],

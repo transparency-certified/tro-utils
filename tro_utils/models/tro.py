@@ -28,6 +28,7 @@ from .performance import (
 )
 from .trs import (
     TrustedResearchSystem,
+    capability_named_as_custom_term,
     custom_type_problem,
     duplicate_custom_term_id,
     duplicate_procedure_id,
@@ -390,6 +391,14 @@ class TransparentResearchObject(TROVModel):
         if duplicate is not None:
             raise ValueError(
                 f"The TRS declares custom term {duplicate!r} more than once"
+            )
+        clash = capability_named_as_custom_term(
+            self.trs.capabilities, self.trs.custom_terms
+        )
+        if clash is not None:
+            raise ValueError(
+                f"Capability {clash!r} has the @id of a custom term the TRS "
+                f"declares"
             )
         typed = [
             (cap.capability_id, "capability", cap.capability_type)
@@ -910,8 +919,9 @@ class TransparentResearchObject(TROVModel):
         declaration by an absolute IRI.  A reference naming nothing here --
         a relative ``@id``, or a TROV term -- is refused.
 
-        For a TRO attribute type TROV defines, at least one warrant must be
-        the one TROV names for it: a capability of the type TROV pairs with
+        *attribute_type* must be one TROV defines, as :meth:`add_attribute`
+        and :meth:`save` check first.  At least one warrant must be the one
+        TROV names for it: a capability of the type TROV pairs with
         it or, for ``trov:IdentifiesAllInputData``, a performance attribute
         of a type TROV defines.  A warrant TROV rules out -- a capability or
         performance attribute of a TROV type other than that -- is refused.
@@ -923,13 +933,12 @@ class TransparentResearchObject(TROVModel):
         Raises:
             ValueError: If *warrants* cannot warrant the attribute.
         """
-        from tro_utils import TROAttributeType, TROVCapability, TRPAttribute
+        from tro_utils import TROVCapability, TRPAttribute
 
         if not warrants:
             raise ValueError(f"{attribute_type!r} needs at least one warrant")
         type_ = compact_trov(attribute_type)
-        defined = type_ in TROAttributeType
-        warranting = _warranting_capability(type_) if defined else None
+        warranting = _warranting_capability(type_)
         capabilities = self._capabilities_by_id()
         performance_attributes = {
             compact_trov(attribute.attribute_id): compact_trov(attribute.attribute_type)
@@ -940,7 +949,7 @@ class TransparentResearchObject(TROVModel):
         for warrant in warrants:
             key = compact_trov(warrant)
             if key in capabilities:
-                if not defined or capabilities[key] not in TROVCapability:
+                if capabilities[key] not in TROVCapability:
                     continue
                 if warranting is None:
                     raise ValueError(
@@ -954,7 +963,7 @@ class TransparentResearchObject(TROVModel):
                     )
                 fitting = True
             elif key in performance_attributes:
-                if not defined or performance_attributes[key] not in TRPAttribute:
+                if performance_attributes[key] not in TRPAttribute:
                     continue
                 if warranting is not None:
                     raise ValueError(
@@ -969,7 +978,7 @@ class TransparentResearchObject(TROVModel):
                     f"performance attribute of this TRO, nor a resource "
                     f"outside it named by an absolute IRI"
                 )
-        if defined and not fitting:
+        if not fitting:
             if warranting is None:
                 needed = "a performance attribute of this TRO"
             else:

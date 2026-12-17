@@ -119,6 +119,8 @@ its `rdfs:subClassOf` one reference to one of those two classes; no two entries
 may share an `@id`. A type is matched against the entries as written, so
 `mytrs:CanProvideAuditLogging` does not declare the same type written in full.
 Map the prefix with the global `--extra-context mytrs=https://example.org/mytrs#`.
+A capability of a custom type needs its own `@id`: named by its type, it would
+be the same node as the type's entry here.
 A profile with an undeclared custom capability type is refused when it loads,
 and a declaration with an undeclared custom capability or performance attribute
 type loads but cannot be saved. TRO attribute types stay TROV's own: the

@@ -227,6 +227,23 @@ def duplicate_custom_term_id(custom_terms: list["CustomTerm"]) -> Any:
     return _first_duplicate([term.term_id for term in custom_terms])
 
 
+def capability_named_as_custom_term(
+    capabilities: list["TRSCapability"], custom_terms: list["CustomTerm"]
+) -> Any:
+    """Return the first capability ``@id`` that is also the ``@id`` of one of
+    *custom_terms*, or ``None``.
+
+    In RDF the two would be one node, both a capability and the class
+    declaration of a type.  Ids are compared as written, as custom terms
+    are matched (see :func:`custom_type_problem`).
+    """
+    term_ids = {term.term_id for term in custom_terms}
+    for capability in capabilities:
+        if capability.capability_id in term_ids:
+            return capability.capability_id
+    return None
+
+
 def custom_type_problem(
     type_: Any, role: str, custom_terms: list["CustomTerm"]
 ) -> str | None:
@@ -633,10 +650,11 @@ class TRSCapability(TROVModel):
             ``@type`` when none is stated.
 
         Raises:
-            ValueError: If a stated ``@id`` cannot identify a capability, or if
+            ValueError: If a stated ``@id`` cannot identify a capability, if
                 the entry has no usable ``@type`` -- among them a ``trov:``
-                type TROV does not define as a capability.  A type of the
-                TRS's own is checked against its ``trov:customTerm`` by
+                type TROV does not define as a capability -- or if a type of
+                the TRS's own is given no ``@id``.  Such a type is checked
+                against its ``trov:customTerm`` by
                 :meth:`TrustedResearchSystem.from_profile`.
         """
         from tro_utils import TROVCapability  # avoid circular at module level
@@ -652,6 +670,13 @@ class TRSCapability(TROVModel):
         if "@id" in data:
             capability_id = validate_capability_id(
                 data["@id"], "TRS profile capability @id"
+            )
+        elif not is_trov_term(capability_type):
+            # Named by its type, it would be the same RDF node as the type's
+            # trov:customTerm declaration.
+            raise ValueError(
+                f"A TRS profile capability of the TRS's own type "
+                f"{capability_type!r} needs an @id"
             )
         else:
             # Its trov: name, however the type is written, so the TRS's
@@ -804,6 +829,12 @@ class TrustedResearchSystem(TROVModel):
                 raise ValueError(
                     f"TRS profile capability {capability.capability_id!r}: {problem}"
                 )
+        clash = capability_named_as_custom_term(capabilities, custom_terms)
+        if clash is not None:
+            raise ValueError(
+                f"TRS profile capability {clash!r} has the @id of a custom "
+                f"term the profile declares"
+            )
         return cls(
             trs_id=cls._resolve_profile_id(profile, trs_id),
             name=profile.get("schema:name", ""),
