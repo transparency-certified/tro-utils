@@ -26,6 +26,7 @@ from .models import TransparentResearchObject
 from .models.tro import GPG_SIGNING, validate_extra_context
 from .models.agent import ORGANIZATION, Agent
 from .models.trs import TrustedResearchSystem
+from .models.vocabulary import format_types
 from .trs_keys import TRSKeyList, normalize_fingerprint
 
 #: TRACE logo shown in report headers, bundled so reports don't depend on a
@@ -809,7 +810,10 @@ class TRO:
             ],
             "arrangements": arrangements,
             "attributes": [
-                {"type": attr.attribute_type, "warranted_by": attr.warranted_by_ids}
+                {
+                    "type": format_types(attr.attribute_type),
+                    "warranted_by": attr.warranted_by_ids,
+                }
                 for attr in self._model.attributes
             ],
         }

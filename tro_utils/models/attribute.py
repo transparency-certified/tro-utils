@@ -21,7 +21,8 @@ class TROAttribute(TROVModel):
     """
 
     attribute_id: str
-    attribute_type: str
+    # One type or several, as written.
+    attribute_type: str | list[str]
     # The @ids of the TRS capabilities and performance attributes that
     # warrant the claim; TROV requires at least one.
     warranted_by_ids: list[str]

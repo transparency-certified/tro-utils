@@ -45,6 +45,13 @@ def compact_trov_types(value: Any) -> Any:
     return compact(value)
 
 
+def format_types(value: Any) -> str:
+    """Return an ``@type`` for display: TROV 0.2 terms as their ``trov:``
+    names, several types separated by commas."""
+    types = compact_trov_types(value)
+    return ", ".join(types) if isinstance(types, list) else str(types)
+
+
 def validate_trov_types(value: Any, defined: Any, role: str) -> None:
     """Raise if *value* names a TROV term TROV does not define as a *role*.
 

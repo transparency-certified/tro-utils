@@ -13,6 +13,7 @@ from .models.arrangement import ArtifactArrangement
 from .models.composition import ArtifactComposition
 from .models.hashing import DEFAULT_ALGORITHMS, SUPPORTED_ALGORITHMS, Hasher, is_keyed
 from .models.tro import validate_extra_context
+from .models.vocabulary import format_types
 from .replication_package import ReplicationPackage
 from .tro_utils import TRO, normalize_fingerprint
 
@@ -1041,7 +1042,7 @@ def list_performance(ctx, verbose):
         if attributes:
             print("  - Attributes:")
             for attr in attributes:
-                print(f"    - {attr['@type']}")
+                print(f"    - {format_types(attr['@type'])}")
 
 
 @attribute.command(name="add", help="Add an attribute to the TRO")
@@ -1061,23 +1062,17 @@ def list_performance(ctx, verbose):
 @click.pass_context
 def attribute_add(ctx, attribute_type, warranted_by):
     ctx = ctx.parent.parent
-    declaration = ctx.params.get("declaration")
-    gpg_fingerprint = ctx.params.get("gpg_fingerprint")
-    gpg_passphrase = ctx.params.get("gpg_passphrase")
-    profile = ctx.params.get("profile")
-    extra_context = ctx.params.get("extra_context") or []
-    tro = TRO(
-        filepath=declaration,
-        gpg_fingerprint=gpg_fingerprint,
-        gpg_passphrase=gpg_passphrase,
-        profile=profile,
-        extra_context=extra_context or None,
+    # An attribute is warranted by what the declaration already records, so
+    # it is never the start of a new one.
+    tro = _load_existing_tro(
+        ctx.params.get("declaration"),
+        extra_context=ctx.params.get("extra_context") or None,
     )
     try:
         tro.add_attribute(attribute_type, warranted_by=list(warranted_by) or None)
+        tro.save()
     except ValueError as err:
         raise click.ClickException(str(err)) from err
-    tro.save()
 
 
 @attribute.command(name="list", help="List the attributes recorded for the TRO")
@@ -1086,7 +1081,10 @@ def list_attribute(ctx):
     tro = _load_existing_tro(ctx.parent.parent.params.get("declaration"))
     for a in tro.list_attributes():
         warrants = ", ".join(w["@id"] for w in a["trov:warrantedBy"])
-        print(f"Attribute(id={a['@id']}): {a['@type']} (warranted by {warrants})")
+        print(
+            f"Attribute(id={a['@id']}): {format_types(a['@type'])} "
+            f"(warranted by {warrants})"
+        )
 
 
 if __name__ == "__main__":

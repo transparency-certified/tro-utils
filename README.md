@@ -169,7 +169,10 @@ allow:
   `trov:CodeIncludedInTROPackage`) describe the TRO as a whole, and TROV does
   not allow them on a performance; tro-checks reports a declaration carrying
   one. Record them with the new `attribute add`, which puts them under
-  `trov:hasAttribute`.
+  `trov:hasAttribute`. A declaration whose TRO attributes are not backed by
+  anything in it — an empty `trov:warrantedBy`, a warrant naming nothing in
+  the declaration, or a capability of the wrong type — loads but cannot be
+  saved.
   `trov:RequiredInputDataExistsBeforeRun` and `trov:InternetAccessDetection`
   are gone, as no version of TROV defines them.
 - **`--extra-context` cannot rebind `rdf`, `rdfs`, `trov` or `schema`.**

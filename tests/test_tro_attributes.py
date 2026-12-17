@@ -246,3 +246,149 @@ class TestAttributeCommands:
         TRO(filepath=str(declaration)).generate_report(str(template), str(report))
 
         assert "## TRO Attributes" not in report.read_text()
+
+
+class TestAttributeReviewFixes:
+    def _jsonld_with_attribute(self, warranted_by):
+        """A declaration from _make_tro, with one TRO attribute as loaded."""
+        jld = _make_tro().to_jsonld()
+        jld["@graph"][0]["trov:hasAttribute"] = [
+            {
+                "@id": "tro/attribute/0",
+                "@type": "trov:CodeIncludedInTROPackage",
+                "trov:warrantedBy": warranted_by,
+            }
+        ]
+        return jld
+
+    @pytest.mark.parametrize(
+        "warranted_by, message",
+        [
+            ([], "at least one warrant"),
+            ({"@id": "trp/9/attribute/0"}, "neither a capability"),
+            ({"@id": ISOLATION_CAP}, "is not a 'trov:CanEnsureCode"),
+        ],
+    )
+    def test_save_checks_loaded_warrants(self, tmp_path, warranted_by, message):
+        """What add_attribute refuses is not written back out on save."""
+        tro = TransparentResearchObject.from_jsonld(
+            self._jsonld_with_attribute(warranted_by)
+        )
+        with pytest.raises(ValueError, match=f"tro/attribute/0: .*{message}"):
+            tro.save(tmp_path / "tro.jsonld")
+
+    def test_save_accepts_custom_type_warranted_by_any_capability(self, tmp_path):
+        jld = self._jsonld_with_attribute({"@id": ISOLATION_CAP})
+        jld["@graph"][0]["trov:hasAttribute"][0]["@type"] = "ex:Claim"
+        TransparentResearchObject.from_jsonld(jld).save(tmp_path / "tro.jsonld")
+
+    def test_capability_built_with_full_iri_type(self):
+        tro = _make_tro()
+        tro.trs.capabilities[0] = TRSCapability(
+            CODE_CAP,
+            "https://w3id.org/trace/trov/0.2#CanEnsureCodeIncludedInTROPackage",
+        )
+
+        attr = tro.add_attribute(TROAttributeType.CODE_INCLUDED)
+
+        assert attr.warranted_by_ids == [CODE_CAP]
+
+    def test_full_iri_attribute_type_is_accepted(self):
+        attr = _make_tro().add_attribute(
+            "https://w3id.org/trace/trov/0.2#CodeIncludedInTROPackage"
+        )
+        assert attr.attribute_type == "trov:CodeIncludedInTROPackage"
+
+    def test_new_id_skips_taken_ones(self):
+        tro = TransparentResearchObject.from_jsonld(
+            self._jsonld_with_attribute({"@id": CODE_CAP})
+        )
+        tro.attributes[0].attribute_id = "tro/attribute/1"
+
+        attr = tro.add_attribute(TROAttributeType.CODE_INCLUDED)
+
+        assert attr.attribute_id == "tro/attribute/2"
+
+    def test_repeated_warrant_is_recorded_once(self):
+        attr = _make_tro().add_attribute(
+            TROAttributeType.CODE_INCLUDED, warranted_by=[CODE_CAP, CODE_CAP]
+        )
+        assert attr.warranted_by_ids == [CODE_CAP]
+
+
+class TestAttributeCommandReviewFixes:
+    def _run(self, *args):
+        return CliRunner().invoke(cli, list(args))
+
+    def test_add_needs_an_existing_declaration(self, tmp_path):
+        missing = tmp_path / "missing.jsonld"
+
+        result = self._run(
+            "--declaration",
+            str(missing),
+            "attribute",
+            "add",
+            "trov:CodeIncludedInTROPackage",
+        )
+
+        assert result.exit_code == 1
+        assert "does not exist" in result.output
+        assert not missing.exists()
+
+    def test_add_without_declaration(self):
+        result = self._run("attribute", "add", "trov:CodeIncludedInTROPackage")
+        assert result.exit_code == 2
+        assert "--declaration is required" in result.output
+
+    def test_save_error_is_reported_cleanly(self, declaration):
+        """A declaration that loads but cannot be saved -- here, a legacy
+        relative TRS @id -- is reported without a traceback."""
+        data = json.loads(declaration.read_text())
+        data["@graph"][0]["trov:wasAssembledBy"]["@id"] = "trs"
+        declaration.write_text(json.dumps(data))
+
+        result = self._run(
+            "--declaration",
+            str(declaration),
+            "attribute",
+            "add",
+            "trov:CodeIncludedInTROPackage",
+        )
+
+        assert result.exit_code == 1
+        assert "TRS @id" in result.output
+        assert isinstance(result.exception, SystemExit)
+
+    def test_list_and_report_show_types_as_trov_names(self, declaration, tmp_path):
+        data = json.loads(declaration.read_text())
+        data["@graph"][0]["trov:hasAttribute"] = [
+            {
+                "@id": "tro/attribute/0",
+                "@type": [
+                    "https://w3id.org/trace/trov/0.2#CodeIncludedInTROPackage",
+                    "ex:Claim",
+                ],
+                "trov:warrantedBy": {"@id": CODE_CAP},
+            }
+        ]
+        declaration.write_text(json.dumps(data))
+
+        result = self._run("--declaration", str(declaration), "attribute", "list")
+
+        assert result.exit_code == 0, result.output
+        assert result.output == (
+            "Attribute(id=tro/attribute/0): trov:CodeIncludedInTROPackage, "
+            f"ex:Claim (warranted by {CODE_CAP})\n"
+        )
+
+        import pathlib
+
+        import tro_utils
+
+        template = pathlib.Path(tro_utils.__file__).parent / "default.jinja2"
+        report = tmp_path / "report.md"
+        TRO(filepath=str(declaration)).generate_report(str(template), str(report))
+        assert (
+            f"| trov:CodeIncludedInTROPackage, ex:Claim | {CODE_CAP} |"
+            in report.read_text()
+        )

@@ -137,18 +137,17 @@ class TestProfileCapabilityTypes:
         )
 
     @pytest.mark.parametrize("load", ["from_profile_entry", "from_jsonld"])
-    def test_trov_iri_is_held_as_trov_name(self, load):
-        """The same term, compacted once, so lookups need only one form."""
+    def test_type_is_kept_as_written(self, load):
+        """A full IRI is written back as it was; lookups compact it."""
+        written = [
+            "https://w3id.org/trace/trov/0.2#CanRecordInternetAccess",
+            "ex:Net",
+        ]
         cap = getattr(TRSCapability, load)(
-            {
-                "@id": "https://trs.example.org/net",
-                "@type": [
-                    "https://w3id.org/trace/trov/0.2#CanRecordInternetAccess",
-                    "ex:Net",
-                ],
-            }
+            {"@id": "https://trs.example.org/net", "@type": written}
         )
-        assert cap.capability_type == ["trov:CanRecordInternetAccess", "ex:Net"]
+        assert cap.capability_type == written
+        assert cap.to_jsonld()["@type"] == written
 
     def test_tro_with_undefined_capability_profile_fails_early(self, tmp_path):
         import json
