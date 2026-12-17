@@ -30,7 +30,6 @@ from .trs import (
     TrustedResearchSystem,
     duplicate_procedure_id,
     iri_prefix,
-    statements_problem,
     validate_capability_id,
     validate_trs_id,
 )
@@ -277,7 +276,7 @@ class TransparentResearchObject(TROVModel):
         self._validate_performance_attribute_warrants()
         self._validate_attribute_warrants()
         self._validate_procedures()
-        self._validate_trs_statements()
+        self._validate_trs_fields()
         validate_extra_context(self.extra_context)
         self._validate_creator()
         # The signature covers the LF-terminated serialization, so keep it
@@ -664,17 +663,16 @@ class TransparentResearchObject(TROVModel):
             f"declares {[p.procedure_id for p in self.trs.procedures]}"
         )
 
-    def _validate_trs_statements(self) -> None:
-        """Check the TRS's ``trov:disclaimer`` and ``trov:limitation``, as a
-        profile is checked when it loads.
+    def _validate_trs_fields(self) -> None:
+        """Check how the TRS gives its TROV properties, and its
+        ``trov:disclaimer`` and ``trov:limitation``, as a profile is checked
+        when it loads.
 
         Raises:
-            ValueError: Naming every problem with either; see
-                :func:`~tro_utils.models.trs.statements_problem`.
+            ValueError: Naming every problem; see
+                :func:`~tro_utils.models.trs.trov_fields_problem`.
         """
-        problem = statements_problem(
-            self.trs.extra_fields, self.trs.disclaimer, self.trs.limitation
-        )
+        problem = self.trs.trov_fields_problem()
         if problem is not None:
             raise ValueError(f"TRS {problem}")
 
