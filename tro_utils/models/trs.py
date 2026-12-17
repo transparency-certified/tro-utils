@@ -643,13 +643,17 @@ class TRSCapability(TROVModel):
 
     The ``@id`` is what ``trov:warrantedBy`` points at from a performance
     attribute, so it has to name the same capability in every declaration --
-    see :func:`is_conforming_trs_owned_id`.
+    see :func:`is_conforming_trs_owned_id`.  Any other key, such as
+    ``rdfs:label`` or an ``rdfs:seeAlso`` link to the TRS's documentation of
+    the capability, is kept in :attr:`extra_fields` and written back
+    verbatim.
     """
 
     capability_id: str
     # As written: a TROV term may be written as a full IRI, and comparisons
     # use its trov: name (see compact_trov).
     capability_type: str
+    extra_fields: dict[str, Any] = field(default_factory=dict)
 
     # ------------------------------------------------------------------
     # Convenience constructors
@@ -660,7 +664,8 @@ class TRSCapability(TROVModel):
         """Build a capability from one ``trov:hasCapability`` profile entry.
 
         Args:
-            data: Dict with ``@id`` and ``@type``.
+            data: Dict with ``@id`` and ``@type``; other keys are kept in
+                :attr:`extra_fields`.
 
         Returns:
             :class:`TRSCapability` instance.
@@ -695,7 +700,11 @@ class TRSCapability(TROVModel):
         capability_id = validate_capability_id(
             data["@id"], "TRS profile capability @id"
         )
-        return cls(capability_id=capability_id, capability_type=capability_type)
+        return cls(
+            capability_id=capability_id,
+            capability_type=capability_type,
+            extra_fields=_capability_extra_fields(data),
+        )
 
     # ------------------------------------------------------------------
     # JSON-LD serialisation
@@ -703,6 +712,7 @@ class TRSCapability(TROVModel):
 
     def to_jsonld(self) -> dict[str, Any]:
         return {
+            **self.extra_fields,
             "@id": self.capability_id,
             "@type": self.capability_type,
         }
@@ -722,7 +732,13 @@ class TRSCapability(TROVModel):
         return cls(
             capability_id=data.get("@id"),
             capability_type=single_type(data, "capability", RuntimeError),
+            extra_fields=_capability_extra_fields(data),
         )
+
+
+def _capability_extra_fields(data: dict[str, Any]) -> dict[str, Any]:
+    """Return the keys of a capability node other than ``@id`` and ``@type``."""
+    return {k: v for k, v in data.items() if k not in ("@id", "@type")}
 
 
 @dataclass

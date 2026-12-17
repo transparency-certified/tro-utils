@@ -21,6 +21,63 @@ class TestTRSCapability:
         assert restored.capability_type == cap.capability_type
 
 
+class TestCapabilityExtraKeys:
+    """Keys of a capability other than @id and @type are kept as written:
+    dropping them would change what a signed declaration says."""
+
+    ENTRY = {
+        "@id": "https://trs.example.org/capabilities#internet-isolation",
+        "@type": "trov:CanProvideInternetIsolation",
+        "rdfs:label": "Internet isolation",
+        "rdfs:seeAlso": {"@id": "https://trs.example.org/capabilities"},
+    }
+
+    def test_profile_entry_keeps_them(self):
+        cap = TRSCapability.from_profile_entry(self.ENTRY)
+
+        assert cap.extra_fields == {
+            "rdfs:label": "Internet isolation",
+            "rdfs:seeAlso": {"@id": "https://trs.example.org/capabilities"},
+        }
+        assert cap.to_jsonld() == self.ENTRY
+
+    def test_profile_keeps_them(self):
+        trs = TrustedResearchSystem.from_profile(
+            {"@id": "https://trs.example.org/", "trov:hasCapability": [self.ENTRY]}
+        )
+        assert trs.to_jsonld()["trov:hasCapability"] == [self.ENTRY]
+
+    def test_declaration_keeps_them_when_saved_again(self, tmp_path):
+        """A declaration written by another tool loses nothing on re-save."""
+        import json
+
+        from tro_utils.models import TransparentResearchObject
+
+        tro = TransparentResearchObject(
+            trs=TrustedResearchSystem.from_profile(
+                {"@id": "https://trs.example.org/", "trov:hasCapability": [self.ENTRY]}
+            )
+        )
+        path = tmp_path / "tro.jsonld"
+        tro.save(path)
+
+        TransparentResearchObject.load(path).save(path)
+
+        trs = json.loads(path.read_text())["@graph"][0]["trov:wasAssembledBy"]
+        assert trs["trov:hasCapability"] == [self.ENTRY]
+
+    def test_they_cannot_replace_id_or_type(self):
+        cap = TRSCapability(
+            "https://trs.example.org/cap",
+            "trov:CanProvideInternetIsolation",
+            extra_fields={"@id": "https://elsewhere.org/", "@type": "ex:Other"},
+        )
+        assert cap.to_jsonld() == {
+            "@id": "https://trs.example.org/cap",
+            "@type": "trov:CanProvideInternetIsolation",
+        }
+
+
 class TestTrustedResearchSystem:
     """Unit tests for TrustedResearchSystem."""
 
