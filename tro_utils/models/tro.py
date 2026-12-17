@@ -28,7 +28,12 @@ from .performance import (
 from .trs import TrustedResearchSystem, validate_capability_id, validate_trs_id
 from .tsa import TimeStampingAuthority
 
-TROV_VOCABULARY_VERSION = Version("0.1")
+TROV_VOCABULARY_VERSION = Version("0.2")
+
+#: The oldest TROV version a declaration can be read from.  TROV 0.1 defines
+#: the same terms as TROV 0.2, under its own namespace, so a 0.1 declaration
+#: is read as a 0.2 one.
+OLDEST_READABLE_VOCABULARY_VERSION = Version("0.1")
 
 #: The signing mechanism TROV predefines for a detached GPG signature.
 GPG_SIGNING = "trov:GPGSigning"
@@ -502,12 +507,19 @@ class TransparentResearchObject(TROVModel):
             k: v for k, v in raw_context.items() if k not in _JSONLD_CONTEXT
         }
 
+        vocabulary_version = graph.get(
+            "trov:vocabularyVersion", str(TROV_VOCABULARY_VERSION)
+        )
         vocab_version = Version(graph.get("trov:vocabularyVersion", "0.0.1"))
-        if vocab_version < TROV_VOCABULARY_VERSION:
+        if vocab_version < OLDEST_READABLE_VOCABULARY_VERSION:
             raise RuntimeError(
                 "Your TRO was created with an older version of the TRO vocabulary. "
                 "In order to properly parse it you need to use tro-utils < 0.3.0."
             )
+        if vocab_version < TROV_VOCABULARY_VERSION:
+            # Saved under the current namespace, the declaration has to name
+            # the current version too: TROV requires the two to match.
+            vocabulary_version = str(TROV_VOCABULARY_VERSION)
 
         # TRS
         trs = TrustedResearchSystem.from_jsonld(graph.get("trov:wasAssembledBy", {}))
@@ -574,9 +586,7 @@ class TransparentResearchObject(TROVModel):
             description=graph.get("schema:description", ""),
             creator=_parse_creator(graph.get("schema:creator")),
             date_created=date_created,
-            vocabulary_version=graph.get(
-                "trov:vocabularyVersion", str(TROV_VOCABULARY_VERSION)
-            ),
+            vocabulary_version=vocabulary_version,
             trs=trs,
             tsa=tsa,
             signing_mechanism=signing_mechanism,

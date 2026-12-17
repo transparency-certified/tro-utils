@@ -35,38 +35,51 @@ class TROVTypeEnum(Enum, metaclass=MetaEnum):
 
 
 class TROVCapability(TROVTypeEnum):
+    """The TRS capability types TROV 0.2 defines."""
+
     RECORD_NETWORK = "trov:CanRecordInternetAccess"
     NET_ISOLATION = "trov:CanProvideInternetIsolation"
-    # NET_ISOLATION = "trov:CanEnforceInternetIsolation"
     ENV_ISOLATION = "trov:CanIsolateEnvironment"
     NON_INTERACTIVE = "trov:CanPreventAuthorIntervention"
-    # NON_INTERACTIVE = "trov:CanPreventUserInteractionDuringRun"
     EXCLUDE_INPUT = "trov:CanExcludeInputs"
     EXCLUDE_OUTPUT = "trov:CanExcludeOutputs"
     ALL_DATA_INCLUDED = "trov:CanEnsureInputDataIncludedInTROPackage"
-    REQUIRE_INPUT_DATA = "trov:CanRequireInputDataExistsBeforeRun"
     REQUIRE_LOCAL_DATA = "trov:CanRequireInputDataLocalBeforeRun"
     DATA_PERSIST = "trov:CanEnsureInputDataPersistsAfterRun"
     OUTPUT_INCLUDED = "trov:CanEnsureOutputDataIncludedInTROPackage"
     CODE_INCLUDED = "trov:CanEnsureCodeIncludedInTROPackage"
     SOFTWARE_RECORD = "trov:CanRecordSoftwareEnvironment"
-    NET_ACCESS = "trov:CanDetectInternetAccess"
     MACHINE_ENFORCEMENT = "trov:CanEnforceCapabilitiesTechnically"
 
 
 class TRPAttribute(TROVTypeEnum):
+    """The performance (TRP) attribute types TROV 0.2 defines.
+
+    Each shares its member name with the :class:`TROVCapability` that
+    warrants it, so ``TROVCapability.translate`` finds that capability.
+    """
+
     RECORD_NETWORK = "trov:InternetAccessRecording"
     NET_ISOLATION = "trov:InternetIsolation"
     ENV_ISOLATION = "trov:EnvironmentIsolation"
     NON_INTERACTIVE = "trov:NonInteractiveExecution"
-    EXCLUDE_INPUT = "trov:InputsExcluded"
-    EXCLUDE_OUTPUT = "trov:OutputsExcluded"
-    ALL_DATA_INCLUDED = "trov:AllInputDataIncludedInTROPackage"
-    REQUIRE_INPUT_DATA = "trov:RequiredInputDataExistsBeforeRun"
     REQUIRE_LOCAL_DATA = "trov:RequiredInputDataLocalBeforeRun"
+    SOFTWARE_RECORD = "trov:SoftwareEnvironmentRecorded"
+    MACHINE_ENFORCEMENT = "trov:CapabilitiesTechnicallyEnforced"
+
+
+class TROAttributeType(TROVTypeEnum):
+    """The TRO attribute types TROV 0.2 defines.
+
+    A member warranted directly by a capability shares its name with that
+    :class:`TROVCapability`.  ``IDENTIFIES_ALL_INPUT`` has none: it is
+    warranted by attributes of the TRO's performances.
+    """
+
+    IDENTIFIES_ALL_INPUT = "trov:IdentifiesAllInputData"
     DATA_PERSIST = "trov:InputDataPersistedAfterRun"
+    ALL_DATA_INCLUDED = "trov:AllInputDataIncludedInTROPackage"
     OUTPUT_INCLUDED = "trov:OutputDataIncludedInTROPackage"
     CODE_INCLUDED = "trov:CodeIncludedInTROPackage"
-    SOFTWARE_RECORD = "trov:SoftwareEnvironmentRecorded"
-    NET_ACCESS = "trov:InternetAccessDetection"
-    MACHINE_ENFORCEMENT = "trov:CapabilitiesTechnicallyEnforced"
+    EXCLUDE_INPUT = "trov:InputsExcluded"
+    EXCLUDE_OUTPUT = "trov:OutputsExcluded"

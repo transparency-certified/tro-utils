@@ -13,7 +13,7 @@ from ._base import TROVModel
 
 @dataclass
 class TROAttribute(TROVModel):
-    """A TRO-level attribute (e.g. ``trov:IncludesAllInputData``).
+    """A TRO-level attribute (e.g. ``trov:IdentifiesAllInputData``).
 
     TRO attributes are warranted by one or more
     :class:`~tro_utils.models.performance.PerformanceAttribute` instances.

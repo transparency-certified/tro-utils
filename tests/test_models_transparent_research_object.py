@@ -101,6 +101,23 @@ class TestTransparentResearchObject:
         with pytest.raises(RuntimeError, match="older version"):
             TransparentResearchObject.from_jsonld(jld)
 
+    def test_from_jsonld_trov_0_1_is_upgraded(self):
+        """TROV 0.1 has the same terms as 0.2, so a 0.1 declaration is read
+        and saved as a 0.2 one, the version matching the namespace."""
+        jld = self._make_tro().to_jsonld()
+        jld["@context"]["trov"] = "https://w3id.org/trace/trov/0.1#"
+        jld["@graph"][0]["trov:vocabularyVersion"] = "0.1"
+
+        out = TransparentResearchObject.from_jsonld(jld).to_jsonld()
+
+        assert out["@context"]["trov"] == "https://w3id.org/trace/trov/0.2#"
+        assert out["@graph"][0]["trov:vocabularyVersion"] == "0.2"
+
+    def test_to_jsonld_declares_trov_0_2(self):
+        out = self._make_tro().to_jsonld()
+        assert out["@context"]["trov"] == "https://w3id.org/trace/trov/0.2#"
+        assert out["@graph"][0]["trov:vocabularyVersion"] == "0.2"
+
     def test_add_arrangement_updates_composition(self, tmp_path):
         d = tmp_path / "workdir"
         d.mkdir()
