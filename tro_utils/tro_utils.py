@@ -23,7 +23,7 @@ import graphviz
 
 from . import __version__, tsa
 from .models import TransparentResearchObject
-from .models.tro import GPG_SIGNING
+from .models.tro import GPG_SIGNING, validate_extra_context
 from .models.agent import ORGANIZATION, Agent
 from .models.trs import TrustedResearchSystem
 from .trs_keys import TRSKeyList, normalize_fingerprint
@@ -149,6 +149,7 @@ class TRO:
             self._model = TransparentResearchObject.load(self.tro_filename)
 
         if extra_context:
+            validate_extra_context(extra_context)
             self._model.extra_context.update(extra_context)
 
         # GPG configuration is only recorded here; nothing touches the keyring

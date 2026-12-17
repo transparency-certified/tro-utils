@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 from ._base import TROVModel, aware_now, ensure_aware
 from .agent import ORGANIZATION, Agent
@@ -28,20 +28,18 @@ from .performance import (
 )
 from .trs import TrustedResearchSystem, validate_capability_id, validate_trs_id
 from .tsa import TimeStampingAuthority
-
-TROV_VOCABULARY_VERSION = Version("0.2")
+from .vocabulary import (
+    TROV_NAMESPACE,
+    TROV_VOCABULARY_VERSION,
+    validate_trov_types,
+)
 
 #: For the declarations this release cannot read, the release they need:
 #: one older than the first that wrote the next TROV version.
 _READ_BY_RELEASES_BEFORE = [
     (Version("0.1"), "0.3.0"),
-    (TROV_VOCABULARY_VERSION, "0.8.0"),
+    (Version("0.2"), "0.8.0"),
 ]
-
-
-def trov_namespace(version: str) -> str:
-    """Return the namespace TROV *version* defines its terms under."""
-    return f"https://w3id.org/trace/trov/{version}#"
 
 
 #: The signing mechanism TROV predefines for a detached GPG signature.
@@ -50,9 +48,27 @@ GPG_SIGNING = "trov:GPGSigning"
 _JSONLD_CONTEXT = {
     "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
     "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
-    "trov": trov_namespace(str(TROV_VOCABULARY_VERSION)),
+    "trov": TROV_NAMESPACE,
     "schema": "https://schema.org/",
 }
+
+
+def validate_extra_context(extra_context: dict[str, Any]) -> None:
+    """Check that *extra_context* does not rebind a prefix tro-utils defines.
+
+    The ``trov`` prefix in particular has to stay the namespace of the
+    version in ``trov:vocabularyVersion``, or the declaration disagrees with
+    itself and can no longer be read.
+
+    Raises:
+        ValueError: If *extra_context* maps a reserved prefix elsewhere.
+    """
+    for prefix, uri in extra_context.items():
+        if prefix in _JSONLD_CONTEXT and uri != _JSONLD_CONTEXT[prefix]:
+            raise ValueError(
+                f"The {prefix!r} prefix is reserved for "
+                f"{_JSONLD_CONTEXT[prefix]!r} and cannot be mapped to {uri!r}"
+            )
 
 
 def _parse_creator(raw: Any) -> Agent | None:
@@ -206,14 +222,16 @@ class TransparentResearchObject(TROVModel):
             ValueError: If the TRS ``@id``, a capability ``@id``, or a
                 performance attribute's ``trov:warrantedBy`` does not conform,
                 if a capability or attribute has a ``trov:`` type TROV does
-                not define for it, or the creator claims the TRS ``@id`` for
-                another agent.  See
+                not define for it, if the extra context rebinds a reserved
+                prefix, or the creator claims the TRS ``@id`` for another
+                agent.  See
                 :func:`~tro_utils.models.trs.validate_trs_id` and
                 :func:`~tro_utils.models.trs.validate_capability_id`.
         """
         validate_trs_id(self.trs.trs_id, "TRS @id")
         self._validate_capability_references()
         self._validate_trov_types()
+        validate_extra_context(self.extra_context)
         self._validate_creator()
         # The signature covers the LF-terminated serialization, so keep it
         # byte-for-byte on disk on every platform.
@@ -265,12 +283,7 @@ class TransparentResearchObject(TROVModel):
             for attr in self.attributes
         ]
         for role, defined, type_ in typed:
-            if type_.startswith("trov:") and type_ not in defined:
-                raise ValueError(
-                    f"{type_!r} is not a {role} type TROV "
-                    f"{TROV_VOCABULARY_VERSION} defines; it defines "
-                    f"{', '.join(defined.values)}"
-                )
+            validate_trov_types(type_, defined, role)
 
     # ------------------------------------------------------------------
     # High-level mutation helpers
@@ -560,7 +573,14 @@ class TransparentResearchObject(TROVModel):
         }
 
         vocabulary_version = graph.get("trov:vocabularyVersion", "0.0.1")
-        vocab_version = Version(vocabulary_version)
+        try:
+            vocab_version = Version(vocabulary_version)
+        except (InvalidVersion, TypeError):
+            raise RuntimeError(
+                "Your TRO declares no TRO vocabulary version this tro-utils "
+                "can read: trov:vocabularyVersion must be a string such as "
+                f"{str(TROV_VOCABULARY_VERSION)!r}, not {vocabulary_version!r}."
+            ) from None
         for later_version, release in _READ_BY_RELEASES_BEFORE:
             if vocab_version < later_version:
                 raise RuntimeError(
@@ -577,11 +597,10 @@ class TransparentResearchObject(TROVModel):
         # The prefix has to say the same as trov:vocabularyVersion, or the
         # trov: terms are not the ones that version defines.
         namespace = raw_context.get("trov")
-        if namespace != trov_namespace(vocabulary_version):
+        if namespace != TROV_NAMESPACE:
             raise RuntimeError(
                 f"Your TRO declares TROV {vocabulary_version}, but its trov "
-                f"prefix is {namespace!r} rather than "
-                f"{trov_namespace(vocabulary_version)!r}."
+                f"prefix is {namespace!r} rather than {TROV_NAMESPACE!r}."
             )
 
         # TRS

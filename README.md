@@ -146,24 +146,32 @@ $ tro-utils --declaration sample_tro.jsonld performance list
 Declarations are now written in TROV 0.2: the `trov` prefix is
 `https://w3id.org/trace/trov/0.2#` and `trov:vocabularyVersion` is `"0.2"`,
 which TROV requires to match. TROV 0.2 defines the same terms as TROV 0.1, so
-nothing else in what gets written changes.
+for a declaration that used them correctly nothing else in what gets written
+changes. What changes is what tro-utils lets you write that TROV does not
+allow:
 
 - **TROV 0.1 declarations do not load.** Building on, signing, verifying or
   reporting on one is refused with a pointer to `tro-utils < 0.8.0`: check a
   TRO with the release that made it. Nor does a declaration whose `trov` prefix
   is not the namespace of the version it declares, or one in a TROV version
   newer than 0.2.
-- **A capability or attribute with a `trov:` type TROV 0.2 does not define for
-  it cannot be saved** — a TRS profile listing `trov:CanDetectInternetAccess`,
-  say. Types under the TRS's own prefix are not checked.
+- **A capability or attribute with a TROV type TROV 0.2 does not define for it
+  cannot be saved**, whether written as a `trov:` name or as a full IRI. A TRS
+  profile listing `trov:CanDetectInternetAccess`, say, is refused as soon as it
+  is loaded, before anything is hashed. Types under the TRS's own prefix are
+  not checked.
 - **`performance add -a` accepts only the seven TRP attribute types TROV
   defines.** TRO-level attributes (`trov:InputsExcluded`,
   `trov:OutputsExcluded`, `trov:AllInputDataIncludedInTROPackage`,
   `trov:InputDataPersistedAfterRun`, `trov:OutputDataIncludedInTROPackage`,
-  `trov:CodeIncludedInTROPackage`) describe the TRO as a whole and can no
-  longer be attached to a performance. `trov:RequiredInputDataExistsBeforeRun`
-  and `trov:InternetAccessDetection` are gone, as no version of TROV defines
-  them.
+  `trov:CodeIncludedInTROPackage`) describe the TRO as a whole, and TROV does
+  not allow them on a performance; tro-checks reports a declaration carrying
+  one. tro-utils does not yet record TRO attributes under `trov:hasAttribute`.
+  `trov:RequiredInputDataExistsBeforeRun` and `trov:InternetAccessDetection`
+  are gone, as no version of TROV defines them.
+- **`--extra-context` cannot rebind `rdf`, `rdfs`, `trov` or `schema`.**
+  Rebinding `trov` made a declaration that disagreed with its own version and
+  could not be read back.
 - **Python API:**
   - `TransparentResearchObject` loses its `vocabulary_version` field: a
     declaration is always written in TROV 0.2. Code that passes the fields

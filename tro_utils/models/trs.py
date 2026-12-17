@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ._base import TROVModel
+from .vocabulary import validate_trov_types
 
 # Profile keys that are handled as typed fields on TrustedResearchSystem;
 # all other keys are stored verbatim in ``extra_fields``.
@@ -163,9 +164,15 @@ class TRSCapability(TROVModel):
 
         Raises:
             ValueError: If a stated ``@id`` cannot identify a capability, or if
-                the entry has no usable ``@type``.
+                the entry has no usable ``@type`` -- among them a ``trov:``
+                type TROV does not define as a capability.
         """
+        from tro_utils import TROVCapability  # avoid circular at module level
+
         capability_type = data["@type"]
+        # Checked here, not only at save(), so that a profile naming no TROV
+        # capability fails before an arrangement is hashed.
+        validate_trov_types(capability_type, TROVCapability, "capability")
         if "@id" in data:
             capability_id = validate_capability_id(
                 data["@id"], "TRS profile capability @id"

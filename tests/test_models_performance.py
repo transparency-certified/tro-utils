@@ -133,7 +133,7 @@ class TestTROAttribute:
 
     def test_to_from_jsonld(self):
         attr = TROAttribute(
-            "tro/attribute/0", "trov:IncludesAllInputData", "trp/0/attribute/0"
+            "tro/attribute/0", "trov:IdentifiesAllInputData", "trp/0/attribute/0"
         )
         jld = attr.to_jsonld()
         restored = TROAttribute.from_jsonld(jld)

@@ -187,6 +187,51 @@ class TestTransparentResearchObject:
         with pytest.raises(ValueError, match=f"not a {where} type TROV 0.2 defines"):
             tro.save(tmp_path / "tro.jsonld")
 
+    @pytest.mark.parametrize(
+        "attribute_type",
+        [
+            ["trov:InputsExcluded"],
+            "https://w3id.org/trace/trov/0.2#InputsExcluded",
+        ],
+    )
+    def test_save_refuses_undefined_types_in_any_form(self, tmp_path, attribute_type):
+        """A list-valued @type, or a full IRI, is checked like a trov: name."""
+        jld = self._make_tro().to_jsonld()
+        graph = jld["@graph"][0]
+        graph["trov:hasPerformance"] = [
+            {
+                "@id": "trp/0",
+                "trov:wasConductedBy": {"@id": graph["trov:wasAssembledBy"]["@id"]},
+                "trov:hasPerformanceAttribute": [
+                    {
+                        "@id": "trp/0/attribute/0",
+                        "@type": attribute_type,
+                        "trov:warrantedBy": {"@id": "trov:CanExcludeInputs"},
+                    }
+                ],
+            }
+        ]
+        tro = TransparentResearchObject.from_jsonld(jld)
+
+        with pytest.raises(ValueError, match="not a performance attribute type"):
+            tro.save(tmp_path / "tro.jsonld")
+
+    def test_from_jsonld_version_written_in_full(self):
+        """'0.2.0' is TROV 0.2, whose namespace is .../0.2#."""
+        jld = self._make_tro().to_jsonld()
+        jld["@graph"][0]["trov:vocabularyVersion"] = "0.2.0"
+
+        TransparentResearchObject.from_jsonld(jld)
+
+    @pytest.mark.parametrize("version", ["draft", 0.2, {"@value": "0.2"}])
+    def test_from_jsonld_malformed_version_raises(self, version):
+        """Reported as an unreadable declaration, not with a traceback."""
+        jld = self._make_tro().to_jsonld()
+        jld["@graph"][0]["trov:vocabularyVersion"] = version
+
+        with pytest.raises(RuntimeError, match="must be a string"):
+            TransparentResearchObject.from_jsonld(jld)
+
     def test_save_accepts_custom_types(self, tmp_path):
         """Types under the TRS's own prefix are not TROV's to check."""
         tro = self._make_tro()

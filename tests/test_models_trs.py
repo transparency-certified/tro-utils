@@ -1,5 +1,7 @@
 """Unit tests for TRSCapability and TrustedResearchSystem."""
 
+import pytest
+
 from tro_utils.models import TRSCapability, TrustedResearchSystem
 
 
@@ -100,3 +102,53 @@ class TestTrustedResearchSystem:
         assert restored.name == trs.name
         assert len(restored.capabilities) == 1
         assert restored.extra_fields.get("schema:url") == "https://example.org/"
+
+
+class TestProfileCapabilityTypes:
+    """A profile's capabilities are checked as it is loaded, before any
+    arrangement is hashed."""
+
+    @pytest.mark.parametrize(
+        "capability_type",
+        [
+            "trov:CanDetectInternetAccess",
+            "https://w3id.org/trace/trov/0.2#CanDetectInternetAccess",
+            "https://w3id.org/trace/trov/0.1#CanProvideInternetIsolation",
+            ["trov:CanDetectInternetAccess"],
+        ],
+    )
+    def test_undefined_trov_capability_is_refused(self, capability_type):
+        with pytest.raises(ValueError, match="not a capability type TROV 0.2"):
+            TRSCapability.from_profile_entry(
+                {"@id": "https://trs.example.org/cap", "@type": capability_type}
+            )
+
+    @pytest.mark.parametrize(
+        "capability_type",
+        [
+            "trov:CanProvideInternetIsolation",
+            "https://w3id.org/trace/trov/0.2#CanProvideInternetIsolation",
+            "mytrs:CanProvideAuditLogging",
+        ],
+    )
+    def test_defined_or_custom_capability_is_accepted(self, capability_type):
+        TRSCapability.from_profile_entry(
+            {"@id": "https://trs.example.org/cap", "@type": capability_type}
+        )
+
+    def test_tro_with_undefined_capability_profile_fails_early(self, tmp_path):
+        import json
+
+        from tro_utils.tro_utils import TRO
+
+        profile = tmp_path / "trs.jsonld"
+        profile.write_text(
+            json.dumps(
+                {
+                    "@id": "https://trs.example.org/",
+                    "trov:hasCapability": [{"@type": "trov:CanDetectInternetAccess"}],
+                }
+            )
+        )
+        with pytest.raises(ValueError, match="CanDetectInternetAccess"):
+            TRO(filepath=str(tmp_path / "tro.jsonld"), profile=str(profile))
