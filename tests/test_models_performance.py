@@ -133,10 +133,23 @@ class TestTROAttribute:
 
     def test_to_from_jsonld(self):
         attr = TROAttribute(
-            "tro/attribute/0", "trov:IdentifiesAllInputData", "trp/0/attribute/0"
+            "tro/attribute/0", "trov:IdentifiesAllInputData", ["trp/0/attribute/0"]
         )
         jld = attr.to_jsonld()
+        assert jld["trov:warrantedBy"] == {"@id": "trp/0/attribute/0"}
         restored = TROAttribute.from_jsonld(jld)
-        assert restored.attribute_id == attr.attribute_id
-        assert restored.attribute_type == attr.attribute_type
-        assert restored.warranted_by_id == attr.warranted_by_id
+        assert restored == attr
+
+    def test_several_warrants_are_an_array(self):
+        """TROV allows one warrant or an array of them."""
+        attr = TROAttribute(
+            "tro/attribute/0",
+            "trov:IdentifiesAllInputData",
+            ["trp/0/attribute/0", "trp/1/attribute/0"],
+        )
+        jld = attr.to_jsonld()
+        assert jld["trov:warrantedBy"] == [
+            {"@id": "trp/0/attribute/0"},
+            {"@id": "trp/1/attribute/0"},
+        ]
+        assert TROAttribute.from_jsonld(jld) == attr

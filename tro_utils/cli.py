@@ -8,11 +8,12 @@ from click.core import ParameterSource
 from rich.console import Console
 from rich.table import Table
 
-from . import TRPAttribute, __version__
+from . import TROAttributeType, TRPAttribute, __version__
 from .models.arrangement import ArtifactArrangement
 from .models.composition import ArtifactComposition
 from .models.hashing import DEFAULT_ALGORITHMS, SUPPORTED_ALGORITHMS, Hasher, is_keyed
 from .models.tro import validate_extra_context
+from .models.vocabulary import compact_trov
 from .replication_package import ReplicationPackage
 from .tro_utils import TRO, normalize_fingerprint
 
@@ -752,6 +753,11 @@ def performance():
     pass
 
 
+@cli.group(help="Manage TRO attributes: transparency claims about the TRO as a whole")
+def attribute():
+    pass
+
+
 @composition.command(help="Get info about current composition")
 @click.option("--verbose", "-v", is_flag=True, help="Show detailed information")
 @click.pass_context
@@ -1036,7 +1042,55 @@ def list_performance(ctx, verbose):
         if attributes:
             print("  - Attributes:")
             for attr in attributes:
-                print(f"    - {attr['@type']}")
+                print(f"    - {compact_trov(attr['@type'])}")
+
+
+@attribute.command(name="add", help="Add an attribute to the TRO")
+@click.argument("attribute_type", type=click.Choice(TROAttributeType.values))
+@click.option(
+    "--warranted-by",
+    "-w",
+    type=click.STRING,
+    required=False,
+    multiple=True,
+    help=(
+        "@id of what warrants the claim. One must be a TRS capability of the "
+        "type TROV pairs with ATTRIBUTE_TYPE or, for "
+        "trov:IdentifiesAllInputData, a performance attribute; others may be "
+        "resources outside the declaration. May be repeated. Default: the "
+        "TRS capability of the paired type; trov:IdentifiesAllInputData has "
+        "none."
+    ),
+)
+@click.pass_context
+def attribute_add(ctx, attribute_type, warranted_by):
+    ctx = ctx.parent.parent
+    # An attribute is warranted by what the declaration already records, so
+    # it is never the start of a new one.
+    try:
+        tro = _load_existing_tro(
+            ctx.params.get("declaration"),
+            extra_context=ctx.params.get("extra_context") or None,
+        )
+        tro.add_attribute(attribute_type, warranted_by=list(warranted_by) or None)
+        tro.save()
+    except (RuntimeError, ValueError) as err:
+        raise click.ClickException(str(err)) from err
+
+
+@attribute.command(name="list", help="List the attributes recorded for the TRO")
+@click.pass_context
+def list_attribute(ctx):
+    try:
+        tro = _load_existing_tro(ctx.parent.parent.params.get("declaration"))
+    except RuntimeError as err:
+        raise click.ClickException(str(err)) from err
+    for a in tro.list_attributes():
+        warrants = ", ".join(w["@id"] for w in a["trov:warrantedBy"])
+        print(
+            f"Attribute(id={a['@id']}): {compact_trov(a['@type'])} "
+            f"(warranted by {warrants})"
+        )
 
 
 if __name__ == "__main__":

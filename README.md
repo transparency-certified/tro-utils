@@ -26,6 +26,8 @@ It uses the `Click` library to define commands and options. Here's a summary of 
 
    - `performance`: Manages performances in the TRO. Subcommands: `add` (adds a performance to the TRO) and `list` (lists the performances recorded in the TRO; `-v` also shows start/end times, accessed and contributed arrangements with their mount paths, and performance attributes).
 
+   - `attribute`: Manages TRO attributes, transparency claims about the TRO as a whole, recorded under `trov:hasAttribute`. Subcommands: `add` (records an attribute, warranted as TROV says for its type: by a TRS capability of the type TROV pairs with it, found by default or named with `-w`, or, for `trov:IdentifiesAllInputData`, by the performance attributes named with `-w`) and `list` (lists the attributes with their warrants).
+
    - `sign`: Signs the TRO. This records the public half of the signing key as `trov:publicKey` and the signing mechanism as `trov:signingMechanism` (`trov:GPGSigning`) in the declaration, saves the declaration, and then produces the signature and the RFC 3161 timestamp over it.
 
    - `report`: Generates a report of the TRO.
@@ -166,9 +168,28 @@ allow:
   `trov:InputDataPersistedAfterRun`, `trov:OutputDataIncludedInTROPackage`,
   `trov:CodeIncludedInTROPackage`) describe the TRO as a whole, and TROV does
   not allow them on a performance; tro-checks reports a declaration carrying
-  one. tro-utils does not yet record TRO attributes under `trov:hasAttribute`.
-  `trov:RequiredInputDataExistsBeforeRun` and `trov:InternetAccessDetection`
-  are gone, as no version of TROV defines them.
+  one. Record them with the new `attribute add`, which puts them under
+  `trov:hasAttribute`. `trov:RequiredInputDataExistsBeforeRun` and
+  `trov:InternetAccessDetection` are gone, as no version of TROV defines them.
+- **A claim must be warranted as TROV says, or the declaration cannot be
+  saved.** A performance attribute must be warranted by a TRS capability of
+  the type TROV pairs with it (`trov:InternetAccessRecording` by a
+  `trov:CanRecordInternetAccess` capability), which `performance add` already
+  required. A TRO attribute needs, among its warrants, a capability of the
+  type TROV pairs with it, or, for `trov:IdentifiesAllInputData`, a
+  performance attribute. Other warrants may stand alongside if TROV says
+  nothing about them — a resource outside the declaration named by an
+  absolute IRI, or a capability or performance attribute of the TRS's own
+  type — but not if it rules them out: `trov:InputsExcluded` may be warranted
+  by `["trov:CanExcludeInputs", "https://example.com/policy"]`, not by
+  `["trov:CanExcludeInputs", "trov:CanExcludeOutputs"]`. The TRACE
+  Specification allows several warrants without saying whether each must
+  fit; this is tro-utils' reading. A loaded declaration that breaks these
+  rules — or has an empty `trov:warrantedBy`, or a warrant naming nothing in
+  the declaration and nothing outside it — loads but cannot be saved.
+- **A capability, performance attribute or TRO attribute has one `@type`, a
+  string**, as the TRACE Specification gives it. A profile or declaration
+  giving one several types, or none, is refused when it is read.
 - **`--extra-context` cannot rebind `rdf`, `rdfs`, `trov` or `schema`.**
   Rebinding `trov` made a declaration that disagreed with its own version and
   could not be read back.
@@ -185,6 +206,11 @@ allow:
     which move to the new `TROAttributeType` alongside `IDENTIFIES_ALL_INPUT`
     (`trov:IdentifiesAllInputData`). See
     [Enums](https://tro-utils.readthedocs.io/en/latest/usage.html#enums).
+  - `TROAttribute.warranted_by_id` is now `warranted_by_ids`, a list, as
+    TROV allows a TRO attribute several warrants. A declaration with an array
+    of warrants, which earlier releases could not load, now loads.
+  - `TransparentResearchObject.add_attribute` and `TRO.add_attribute` record
+    a TRO attribute, and `TRO.list_attributes` lists them.
 
 ## Upgrading to 0.7.0
 

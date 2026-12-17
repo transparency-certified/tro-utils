@@ -217,6 +217,39 @@ Performance(id=trp/0): Processing run
 ```
 
 ```
+tro-utils [GLOBAL OPTIONS] attribute add ATTRIBUTE_TYPE [-w WARRANT ...]
+tro-utils [GLOBAL OPTIONS] attribute list
+```
+`add` records a TRO attribute, a transparency claim about the TRO as a whole, under
+`trov:hasAttribute`, warranted as TROV says for its type. `trov:IdentifiesAllInputData` is
+warranted by attributes of the TRO's performances; every other type by a TRS capability of
+the type TROV pairs with it (see [Enums](#enums)). `-w` gives the `@id` of each warrant, and
+can be repeated. Without `-w`, the attribute is warranted by the TRS capability of the
+paired type, which the TRS must declare; `trov:IdentifiesAllInputData` has no default, so
+it needs `-w`.
+
+One of the warrants must be the one TROV names. Others may stand alongside it when TROV
+says nothing about them — a resource outside the declaration named by an absolute IRI,
+or a capability or performance attribute of the TRS's own type — but a warrant TROV rules
+out, such as a `trov:CanExcludeOutputs` capability for `trov:InputsExcluded`, is refused.
+Each warrant is recorded as the `@id` of what it names in the declaration, however it was
+written.
+
+```bash
+tro-utils --declaration my.jsonld attribute add trov:CodeIncludedInTROPackage
+tro-utils --declaration my.jsonld attribute add trov:IdentifiesAllInputData \
+  -w trp/0/attribute/0
+```
+
+`list` prints one line per attribute, with its warrants:
+
+```
+$ tro-utils --declaration my.jsonld attribute list
+Attribute(id=tro/attribute/0): trov:CodeIncludedInTROPackage (warranted by https://trs.example.org/code-included)
+Attribute(id=tro/attribute/1): trov:IdentifiesAllInputData (warranted by trp/0/attribute/0)
+```
+
+```
 tro-utils [GLOBAL OPTIONS] sign
 ```
 Records the signing key's public half as `trov:publicKey`, and `trov:GPGSigning` as
@@ -473,6 +506,15 @@ tro.add_performance(
     modified_arrangement="arrangement/1",   # str | (id, path) tuple | list | None
 )
 
+# Record a claim about the TRO as a whole, warranted by default by the TRS
+# capability that warrants it, or by the capabilities and performance
+# attributes named in warranted_by
+from tro_utils import TROAttributeType
+tro.add_attribute(TROAttributeType.CODE_INCLUDED)
+tro.add_attribute(
+    TROAttributeType.IDENTIFIES_ALL_INPUT, warranted_by=["trp/0/attribute/0"]
+)
+
 # List what has been recorded (JSON-LD dicts, in insertion order).
 # trov:accessedArrangement / trov:contributedToArrangement are always lists here.
 for a in tro.list_arrangements():
@@ -481,6 +523,9 @@ for p in tro.list_performances():
     print(p["@id"], p["rdfs:comment"], p.get("trov:startedAtTime"))
     for b in p["trov:accessedArrangement"]:
         print("  accessed", b["trov:arrangement"]["@id"], b.get("trov:boundTo"))
+# trov:warrantedBy is always a list here.
+for a in tro.list_attributes():
+    print(a["@id"], a["@type"], [w["@id"] for w in a["trov:warrantedBy"]])
 
 # Save, sign, and timestamp. request_timestamp() attaches trov:publicKey and
 # trov:signingMechanism and re-saves the declaration before signing, so the .sig

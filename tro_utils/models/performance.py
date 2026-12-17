@@ -6,6 +6,7 @@ import datetime
 from dataclasses import dataclass, field
 from typing import Any
 
+from .vocabulary import single_type
 from ._base import TROVModel, ensure_aware
 
 
@@ -75,7 +76,7 @@ class PerformanceAttribute(TROVModel):
     def from_jsonld(cls, data: dict[str, Any]) -> "PerformanceAttribute":
         return cls(
             attribute_id=data["@id"],
-            attribute_type=data["@type"],
+            attribute_type=single_type(data, "performance attribute", RuntimeError),
             warranted_by_id=data["trov:warrantedBy"]["@id"],
         )
 

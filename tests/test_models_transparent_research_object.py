@@ -190,12 +190,12 @@ class TestTransparentResearchObject:
     @pytest.mark.parametrize(
         "attribute_type",
         [
-            ["trov:InputsExcluded"],
+            "trov:InputsExcluded",
             "https://w3id.org/trace/trov/0.2#InputsExcluded",
         ],
     )
     def test_save_refuses_undefined_types_in_any_form(self, tmp_path, attribute_type):
-        """A list-valued @type, or a full IRI, is checked like a trov: name."""
+        """A full IRI is checked like a trov: name."""
         jld = self._make_tro().to_jsonld()
         graph = jld["@graph"][0]
         graph["trov:hasPerformance"] = [
@@ -235,13 +235,13 @@ class TestTransparentResearchObject:
     @pytest.mark.parametrize(
         "capability_type",
         [
-            ["trov:CanRecordInternetAccess", "ex:Net"],
+            "trov:CanRecordInternetAccess",
             "https://w3id.org/trace/trov/0.2#CanRecordInternetAccess",
         ],
     )
     def test_add_performance_with_capability_in_any_form(self, capability_type):
-        """A capability typed by a list, or by a full IRI, warrants the
-        attribute its TROV type warrants."""
+        """A capability typed by a full IRI warrants the attribute its TROV
+        type warrants."""
         tro = self._make_tro()
         tro.trs = TrustedResearchSystem(
             trs_id="https://trs.example.org/",

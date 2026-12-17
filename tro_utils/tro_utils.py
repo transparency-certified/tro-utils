@@ -26,6 +26,7 @@ from .models import TransparentResearchObject
 from .models.tro import GPG_SIGNING, validate_extra_context
 from .models.agent import ORGANIZATION, Agent
 from .models.trs import TrustedResearchSystem
+from .models.vocabulary import compact_trov
 from .trs_keys import TRSKeyList, normalize_fingerprint
 
 #: TRACE logo shown in report headers, bundled so reports don't depend on a
@@ -226,6 +227,19 @@ class TRO:
             ]
             performances.append(data)
         return performances
+
+    def list_attributes(self):
+        """Return the TRO attributes as JSON-LD dicts, in insertion order.
+
+        Unlike the serialised declaration, ``trov:warrantedBy`` is always a
+        list, so callers need not special-case a single warrant.
+        """
+        attributes = []
+        for attr in self._model.attributes:
+            data = attr.to_jsonld()
+            data["trov:warrantedBy"] = [{"@id": w} for w in attr.warranted_by_ids]
+            attributes.append(data)
+        return attributes
 
     def _find_arrangement(self, arrangement_id):
         arrangement = next(
@@ -699,6 +713,17 @@ class TRO:
         )
 
     # ------------------------------------------------------------------
+    # TRO attribute recording
+    # ------------------------------------------------------------------
+
+    def add_attribute(self, attr, warranted_by=None):
+        """Record a transparency claim about the TRO as a whole.
+
+        See :meth:`~tro_utils.models.TransparentResearchObject.add_attribute`.
+        """
+        return self._model.add_attribute(attr, warranted_by=warranted_by)
+
+    # ------------------------------------------------------------------
     # Report generation
     # ------------------------------------------------------------------
 
@@ -784,6 +809,17 @@ class TRO:
                 for perf in self._model.performances
             ],
             "arrangements": arrangements,
+            "capabilities": [
+                {"type": compact_trov(cap.capability_type), "id": cap.capability_id}
+                for cap in self._model.trs.capabilities
+            ],
+            "attributes": [
+                {
+                    "type": compact_trov(attr.attribute_type),
+                    "warranted_by": attr.warranted_by_ids,
+                }
+                for attr in self._model.attributes
+            ],
         }
 
         with open(template) as file_:

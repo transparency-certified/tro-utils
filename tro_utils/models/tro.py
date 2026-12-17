@@ -26,11 +26,18 @@ from .performance import (
     PerformanceAttribute,
     TrustedResearchPerformance,
 )
-from .trs import TrustedResearchSystem, validate_capability_id, validate_trs_id
+from .trs import (
+    TrustedResearchSystem,
+    iri_prefix,
+    validate_capability_id,
+    validate_trs_id,
+)
 from .tsa import TimeStampingAuthority
 from .vocabulary import (
     TROV_NAMESPACE,
     TROV_VOCABULARY_VERSION,
+    compact_trov,
+    is_trov_term,
     validate_trov_types,
 )
 
@@ -69,6 +76,20 @@ def validate_extra_context(extra_context: dict[str, Any]) -> None:
                 f"The {prefix!r} prefix is reserved for "
                 f"{_JSONLD_CONTEXT[prefix]!r} and cannot be mapped to {uri!r}"
             )
+
+
+def _warranting_capability(attribute_type: str) -> str | None:
+    """Return the capability type TROV pairs with a TRO attribute type.
+
+    ``None`` for ``trov:IdentifiesAllInputData``, which TROV warrants by
+    performance attributes only.
+    """
+    from tro_utils import TROAttributeType, TROVCapability
+
+    try:
+        return TROVCapability.translate(TROAttributeType(attribute_type)).value
+    except ValueError:
+        return None
 
 
 def _parse_creator(raw: Any) -> Agent | None:
@@ -231,6 +252,8 @@ class TransparentResearchObject(TROVModel):
         validate_trs_id(self.trs.trs_id, "TRS @id")
         self._validate_capability_references()
         self._validate_trov_types()
+        self._validate_performance_attribute_warrants()
+        self._validate_attribute_warrants()
         validate_extra_context(self.extra_context)
         self._validate_creator()
         # The signature covers the LF-terminated serialization, so keep it
@@ -422,14 +445,6 @@ class TransparentResearchObject(TROVModel):
                     f"Available: {sorted(available_ids)}"
                 )
 
-        # A capability typed several ways backs an attribute through any of
-        # them.
-        trs_caps: dict[str, str] = {}
-        for cap in self.trs.capabilities:
-            types = cap.capability_type
-            for capability_type in types if isinstance(types, list) else [types]:
-                trs_caps.setdefault(capability_type, cap.capability_id)
-
         performance_id = f"trp/{len(self.performances)}"
 
         # Build ArrangementBinding objects with auto-generated IDs.  A single
@@ -461,7 +476,7 @@ class TransparentResearchObject(TROVModel):
         for i, attr in enumerate(attrs):
             # An enum member is checked too: a TROAttributeType describes
             # the TRO as a whole, not a performance.
-            value = attr.value if isinstance(attr, Enum) else attr
+            value = compact_trov(attr.value if isinstance(attr, Enum) else attr)
             if value not in TRPAttribute:
                 raise ValueError(
                     f"{value!r} is not a performance attribute type; TROV "
@@ -469,16 +484,18 @@ class TransparentResearchObject(TROVModel):
                 )
             attr = TRPAttribute(value)
             cap = TROVCapability.translate(attr)
-            if cap.value not in trs_caps:
+            capability_ids = self._capability_ids_of_type(cap.value)
+            if not capability_ids:
                 raise ValueError(
                     f"Capability {cap.value!r} required for attribute {attr.value!r} "
-                    f"but not present in TRS capabilities: {list(trs_caps.keys())}"
+                    f"but not present in TRS capabilities: "
+                    f"{[cap.capability_id for cap in self.trs.capabilities]}"
                 )
             performance_attributes.append(
                 PerformanceAttribute(
                     attribute_id=f"{performance_id}/attribute/{i}",
                     attribute_type=attr.value,
-                    warranted_by_id=trs_caps[cap.value],
+                    warranted_by_id=capability_ids[0],
                 )
             )
 
@@ -498,6 +515,252 @@ class TransparentResearchObject(TROVModel):
 
         self.performances.append(trp)
         return trp
+
+    def add_attribute(
+        self,
+        attr: Any,
+        warranted_by: str | list[str] | None = None,
+    ) -> TROAttribute:
+        """Record a transparency claim about the TRO as a whole.
+
+        Each TRO attribute type but ``trov:IdentifiesAllInputData`` is
+        warranted by a TRS capability of the type TROV pairs with it (see
+        :class:`~tro_utils.TROAttributeType`); that one is warranted by
+        attributes of the TRO's performances.
+
+        Args:
+            attr: A :class:`~tro_utils.TROAttributeType` member, or its value.
+            warranted_by: The ``@id`` of each TRS capability or performance
+                attribute of this TRO that warrants the claim.  By default,
+                the TRS capability of the type paired with *attr*; there is no
+                default for ``trov:IdentifiesAllInputData``.
+
+        Returns:
+            The newly created :class:`TROAttribute`.
+
+        Raises:
+            ValueError: If *attr* is not a TRO attribute type, if a warrant is
+                neither a capability of the TRS nor a performance attribute of
+                this TRO, if a warrant is not of the kind TROV names for
+                *attr*, or if no warrant is given or found.
+        """
+        from tro_utils import TROAttributeType
+
+        value = compact_trov(attr.value if isinstance(attr, Enum) else attr)
+        if value not in TROAttributeType:
+            raise ValueError(
+                f"{value!r} is not a TRO attribute type; TROV defines "
+                f"{', '.join(TROAttributeType.values)}"
+            )
+
+        if warranted_by is None:
+            warranting = _warranting_capability(value)
+            if warranting is None:
+                performance_attributes = sorted(self._performance_attribute_ids())
+                raise ValueError(
+                    f"{value!r} is warranted by attributes of the TRO's "
+                    f"performances; name them. Recorded: {performance_attributes}"
+                )
+            warranted_by = self._capability_ids_of_type(warranting)[:1]
+            if not warranted_by:
+                raise ValueError(
+                    f"Capability {warranting!r} required for attribute "
+                    f"{value!r} but not present in TRS capabilities: "
+                    f"{sorted(cap.capability_id for cap in self.trs.capabilities)}"
+                )
+        elif isinstance(warranted_by, str):
+            warranted_by = [warranted_by]
+        # Each warrant is recorded as the @id of what it names, however it
+        # was written, so a reference matches its definition; one named
+        # twice is recorded once.
+        targets = {
+            compact_trov(target): target
+            for target in [
+                *(cap.capability_id for cap in self.trs.capabilities),
+                *self._performance_attribute_ids(),
+            ]
+        }
+        warranted_by = list(
+            dict.fromkeys(
+                targets.get(compact_trov(warrant), warrant) for warrant in warranted_by
+            )
+        )
+        self._check_attribute_warrants(value, warranted_by)
+
+        # Loaded ids need not run from 0 to n-1; reusing one would merge two
+        # claims into one node.
+        taken = {attribute.attribute_id for attribute in self.attributes}
+        n = len(self.attributes)
+        while f"tro/attribute/{n}" in taken:
+            n += 1
+        attribute = TROAttribute(
+            attribute_id=f"tro/attribute/{n}",
+            attribute_type=value,
+            warranted_by_ids=warranted_by,
+        )
+        self.attributes.append(attribute)
+        return attribute
+
+    def _capability_ids_of_type(self, capability_type: str) -> list[str]:
+        """Return the ``@id`` of each TRS capability of *capability_type*,
+        a ``trov:`` name; a capability's type counts however it is written.
+        """
+        return [
+            cap.capability_id
+            for cap in self.trs.capabilities
+            if compact_trov(cap.capability_type) == capability_type
+        ]
+
+    def _performance_attribute_ids(self) -> set[str]:
+        """Return the ``@id`` of every performance attribute of this TRO."""
+        return {
+            attribute.attribute_id
+            for performance in self.performances
+            for attribute in performance.attributes
+        }
+
+    def _capabilities_by_id(self) -> dict[str, str]:
+        """Return the type of each TRS capability, by its ``@id``.
+
+        A reference names the same node whether it is written as a ``trov:``
+        compact IRI or in full, so ids and types are compacted; look one up
+        with ``compact_trov``.
+        """
+        return {
+            compact_trov(cap.capability_id): compact_trov(cap.capability_type)
+            for cap in self.trs.capabilities
+        }
+
+    def _check_attribute_warrants(
+        self, attribute_type: str, warrants: list[str]
+    ) -> None:
+        """Check that *warrants* can warrant a TRO attribute of *attribute_type*.
+
+        There must be at least one, and each must name a capability of the
+        TRS, a performance attribute of this TRO, or a resource outside the
+        declaration by an absolute IRI.  A reference naming nothing here --
+        a relative ``@id``, or a TROV term -- is refused.
+
+        For a TRO attribute type TROV defines, at least one warrant must be
+        the one TROV names for it: a capability of the type TROV pairs with
+        it or, for ``trov:IdentifiesAllInputData``, a performance attribute
+        of a type TROV defines.  A warrant TROV rules out -- a capability or
+        performance attribute of a TROV type other than that -- is refused.
+        Outside resources, and capabilities and performance attributes of the
+        TRS's own types, may stand alongside: TROV says nothing about them.
+        This is tro-utils' reading; the TRACE Specification allows several
+        warrants without saying whether each must fit.
+
+        Raises:
+            ValueError: If *warrants* cannot warrant the attribute.
+        """
+        from tro_utils import TROAttributeType, TROVCapability, TRPAttribute
+
+        if not warrants:
+            raise ValueError(f"{attribute_type!r} needs at least one warrant")
+        type_ = compact_trov(attribute_type)
+        defined = type_ in TROAttributeType
+        warranting = _warranting_capability(type_) if defined else None
+        capabilities = self._capabilities_by_id()
+        performance_attributes = {
+            compact_trov(attribute.attribute_id): compact_trov(attribute.attribute_type)
+            for performance in self.performances
+            for attribute in performance.attributes
+        }
+        fitting = False
+        for warrant in warrants:
+            key = compact_trov(warrant)
+            if key in capabilities:
+                if not defined or capabilities[key] not in TROVCapability:
+                    continue
+                if warranting is None:
+                    raise ValueError(
+                        f"{type_!r} is warranted by performance attributes, "
+                        f"not by the capability {warrant!r}"
+                    )
+                if capabilities[key] != warranting:
+                    raise ValueError(
+                        f"{warrant!r} is not a {warranting!r} capability, "
+                        f"which is what warrants {type_!r}"
+                    )
+                fitting = True
+            elif key in performance_attributes:
+                if not defined or performance_attributes[key] not in TRPAttribute:
+                    continue
+                if warranting is not None:
+                    raise ValueError(
+                        f"{type_!r} is warranted by a {warranting!r} "
+                        f"capability, not by the performance attribute "
+                        f"{warrant!r}"
+                    )
+                fitting = True
+            elif iri_prefix(key) is None or is_trov_term(key):
+                raise ValueError(
+                    f"{warrant!r} is neither a capability of the TRS nor a "
+                    f"performance attribute of this TRO, nor a resource "
+                    f"outside it named by an absolute IRI"
+                )
+        if defined and not fitting:
+            if warranting is None:
+                needed = "a performance attribute of this TRO"
+            else:
+                needed = f"a {warranting!r} capability of the TRS"
+            raise ValueError(f"{type_!r} needs {needed} among its warrants")
+
+    def _validate_performance_attribute_warrants(self) -> None:
+        """Check each performance attribute's warrant, as
+        :meth:`add_performance` does.
+
+        It must be a capability of the TRS and, for a performance attribute
+        type TROV defines, of the type TROV pairs with it -- a performance
+        claiming ``trov:InternetAccessRecording`` is warranted by a
+        ``trov:CanRecordInternetAccess`` capability.
+
+        Raises:
+            ValueError: If a performance attribute's warrant does not hold.
+        """
+        from tro_utils import TROVCapability, TRPAttribute
+
+        capabilities = self._capabilities_by_id()
+        for performance in self.performances:
+            for attribute in performance.attributes:
+                warrant = attribute.warranted_by_id
+                key = compact_trov(warrant)
+                if key not in capabilities:
+                    raise ValueError(
+                        f"{attribute.attribute_id}: {warrant!r} is not a "
+                        f"capability of the TRS"
+                    )
+                type_ = compact_trov(attribute.attribute_type)
+                if type_ not in TRPAttribute:
+                    continue
+                warranting = TROVCapability.translate(TRPAttribute(type_)).value
+                if capabilities[key] != warranting:
+                    raise ValueError(
+                        f"{attribute.attribute_id}: {warrant!r} is not a "
+                        f"{warranting!r} capability, which is what warrants "
+                        f"{type_!r}"
+                    )
+
+    def _validate_attribute_warrants(self) -> None:
+        """Check every TRO attribute's warrants, as :meth:`add_attribute` does.
+
+        A declaration loaded with an empty ``trov:warrantedBy``, or one that
+        points at nothing in it, is not written back out as it is.
+        """
+        for attribute in self.attributes:
+            if attribute.unreadable_warrants:
+                raise ValueError(
+                    f"{attribute.attribute_id}: trov:warrantedBy value "
+                    f"{attribute.unreadable_warrants[0]!r} is not a reference, "
+                    f'such as {{"@id": "trp/0/attribute/0"}}'
+                )
+            try:
+                self._check_attribute_warrants(
+                    attribute.attribute_type, attribute.warranted_by_ids
+                )
+            except ValueError as err:
+                raise ValueError(f"{attribute.attribute_id}: {err}") from err
 
     # ------------------------------------------------------------------
     # JSON-LD serialisation
