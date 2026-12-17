@@ -340,6 +340,32 @@ class TestDisclaimerAndLimitation:
         assert "trov:disclaimer" not in written
         assert written["trov:limitation"] == PROFILE["trov:limitation"]
 
+    @pytest.mark.parametrize(
+        "null_key, real_key",
+        [
+            ("trov:disclaimer", TROV + "disclaimer"),
+            (TROV + "disclaimer", "trov:disclaimer"),
+            # A null under another version is ignored too, not refused.
+            (TROV_0_1 + "disclaimer", "trov:disclaimer"),
+        ],
+    )
+    def test_null_beside_a_value_is_dropped(self, tmp_path, null_key, real_key):
+        trs = TrustedResearchSystem.from_profile({null_key: None, real_key: "y"})
+
+        assert trs.disclaimer == "y"
+        assert trs.extra_fields == {}
+
+        data = _make_tro().to_jsonld()
+        written = data["@graph"][0]["trov:wasAssembledBy"]
+        del written["trov:disclaimer"]
+        written.update({null_key: None, real_key: "y"})
+        path = tmp_path / "tro.jsonld"
+        TransparentResearchObject.from_jsonld(data).save(path)
+
+        saved = json.loads(path.read_text())["@graph"][0]["trov:wasAssembledBy"]
+        assert saved["trov:disclaimer"] == "y"
+        assert [k for k in saved if k.endswith("disclaimer")] == ["trov:disclaimer"]
+
     def test_statement_in_extra_fields_not_saved(self, tmp_path):
         tro = _make_tro({"@id": TRS_ID})
         tro.trs.extra_fields[TROV + "limitation"] = "No GPU"
@@ -572,6 +598,34 @@ class TestSave:
 
         with pytest.raises(ValueError, match=f"trov:{term} is given more than once"):
             tro.save(tmp_path / "tro.jsonld")
+
+    @pytest.mark.parametrize("term", ["procedure", "command"])
+    def test_null_is_dropped(self, tmp_path, term):
+        # As for the TRS's statements: JSON-LD ignores a null property.
+        def edit(graph):
+            graph["trov:hasPerformance"][0]["trov:" + term] = None
+
+        tro = self._loaded(edit)
+        path = tmp_path / "tro.jsonld"
+        tro.save(path)
+
+        perf = json.loads(path.read_text())["@graph"][0]["trov:hasPerformance"][0]
+        assert "trov:" + term not in perf
+        assert tro.performances[0].extra_attributes == {}
+
+    @pytest.mark.parametrize("term", ["procedure", "command"])
+    def test_null_beside_a_value_is_dropped(self, tmp_path, term):
+        def edit(graph):
+            perf = graph["trov:hasPerformance"][0]
+            perf[TROV + term] = perf.pop("trov:" + term)
+            perf["trov:" + term] = None
+
+        tro = self._loaded(edit)
+        tro.save(tmp_path / "tro.jsonld")
+
+        assert tro.performances[0].procedure_id == RUN
+        assert tro.performances[0].command == "make"
+        assert tro.performances[0].extra_attributes == {}
 
     def test_procedure_under_other_trov_version_is_not_saved(self, tmp_path):
         def edit(graph):

@@ -58,9 +58,21 @@ def trov_keys(node: dict[str, Any], term: str) -> list[str]:
     """Return the keys of *node* that name the TROV property *term*, a
     ``trov:`` name: written that way, as a full IRI, or as a full IRI under
     another TROV version's namespace -- the last so that it is reported
-    rather than passed over.  See :func:`trov_key_problem`."""
+    rather than passed over.  See :func:`trov_key_problem`.
+
+    A key whose value is ``null`` is left out: JSON-LD ignores it, so it
+    gives *term* no value, and a reader drops it (see
+    :func:`null_trov_keys`).
+    """
     name = term[len("trov:") :]
-    return [key for key in node if _trov_name(key) == name]
+    return [key for key in node if _trov_name(key) == name and node[key] is not None]
+
+
+def null_trov_keys(node: dict[str, Any], term: str) -> list[str]:
+    """Return the keys of *node* naming *term*, under any spelling, whose
+    value is ``null``; a reader drops them, as JSON-LD ignores them."""
+    name = term[len("trov:") :]
+    return [key for key in node if _trov_name(key) == name and node[key] is None]
 
 
 def read_trov_key(node: dict[str, Any], term: str) -> tuple[str | None, Any]:

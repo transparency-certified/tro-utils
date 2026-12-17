@@ -13,6 +13,7 @@ from .vocabulary import (
     is_trov_term,
     reference_id,
     single_type,
+    null_trov_keys,
     read_trov_key,
     trov_key_problem,
     trov_keys,
@@ -205,8 +206,9 @@ def _read_statements(node: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     it stays among the TRS's other keys, and :func:`statements_problem`
     reports it.
 
-    A value of ``null`` (``None``) is read as absent, and so is dropped:
-    JSON-LD ignores a property whose value is ``null``.
+    A key whose value is ``null`` is dropped, under any spelling and
+    whatever else is given: JSON-LD ignores a property whose value is
+    ``null``.
     """
     values: dict[str, Any] = {}
     read: list[str] = []
@@ -215,6 +217,7 @@ def _read_statements(node: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         if key is not None:
             values[term] = value
             read.append(key)
+        read.extend(null_trov_keys(node, term))
     return values, read
 
 

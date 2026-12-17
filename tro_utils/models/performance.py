@@ -6,7 +6,13 @@ import datetime
 from dataclasses import dataclass, field
 from typing import Any
 
-from .vocabulary import as_list, read_trov_key, reference_id, single_type
+from .vocabulary import (
+    as_list,
+    null_trov_keys,
+    read_trov_key,
+    reference_id,
+    single_type,
+)
 from ._base import TROVModel, ensure_aware
 
 
@@ -152,7 +158,8 @@ class TrustedResearchPerformance(TROVModel):
         """Deserialise from a JSON-LD performance dict.
 
         ``trov:procedure`` and ``trov:command`` are read under their
-        ``trov:`` names or in full.  One that is not one reference, or not
+        ``trov:`` names or in full, and dropped when ``null``, as JSON-LD
+        ignores them.  One that is not one reference, or not
         one string, or that is given under both names, is kept as written
         in :attr:`extra_attributes`, where ``save()`` reports it.
 
@@ -198,6 +205,9 @@ class TrustedResearchPerformance(TROVModel):
             known_keys.add(command_key)
         else:
             command = None
+        # JSON-LD ignores a property whose value is null, so it is dropped.
+        for term in ("trov:procedure", "trov:command"):
+            known_keys.update(null_trov_keys(data, term))
         extra = {k: v for k, v in data.items() if k not in known_keys}
 
         return cls(

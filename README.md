@@ -211,9 +211,12 @@ allow:
   limitations, or whose performance's `trov:procedure` or `trov:command`,
   break these rules — a procedure given as a bare IRI rather than a node, or
   a `trov:procedure` naming no procedure of the TRS, say — loads but cannot
-  be saved. A disclaimer or limitation that is `null`, in a profile or a
-  declaration, is dropped, as JSON-LD ignores a property whose value is
-  `null`.
+  be saved. Each of these properties is read under its `trov:` name or as a
+  full IRI, but not both, and not under another TROV version's namespace
+  (`https://w3id.org/trace/trov/0.1#limitation`, say); a profile or
+  declaration giving one that way is treated as breaking the rules. A
+  disclaimer, limitation, procedure or command that is `null` is dropped,
+  as JSON-LD ignores a property whose value is `null`.
 - **`--extra-context` cannot bind another prefix or term to TROV**, such as
   `"tv": "https://w3id.org/trace/trov/0.2#"`. tro-utils recognises TROV terms
   only under `trov` or written in full, so `tv:limitation` would skip every
