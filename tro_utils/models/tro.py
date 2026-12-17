@@ -96,6 +96,21 @@ def validate_extra_context(extra_context: dict[str, Any]) -> None:
             )
 
 
+def _free_id(prefix: str, taken: set[str]) -> str:
+    """Return ``prefix/N`` for the smallest ``N`` not below ``len(taken)``
+    that is not *taken*.
+
+    A loaded declaration's ids need not run from 0 to n-1, and in RDF two
+    nodes with one ``@id`` are one node, so a new one skips any id in use.
+    Starting at ``len(taken)`` keeps the ids of a declaration without gaps
+    as they always were.
+    """
+    n = len(taken)
+    while f"{prefix}/{n}" in taken:
+        n += 1
+    return f"{prefix}/{n}"
+
+
 def _warranting_capability(attribute_type: str) -> str | None:
     """Return the capability type TROV pairs with a TRO attribute type.
 
@@ -365,7 +380,9 @@ class TransparentResearchObject(TROVModel):
         Returns:
             The newly created :class:`ArtifactArrangement`.
         """
-        arrangement_id = f"arrangement/{len(self.arrangements)}"
+        arrangement_id = _free_id(
+            "arrangement", {arr.arrangement_id for arr in self.arrangements}
+        )
         arrangement = ArtifactArrangement.from_directory(
             directory=directory,
             composition=self.composition,
@@ -396,7 +413,9 @@ class TransparentResearchObject(TROVModel):
         Returns:
             The newly added :class:`ArtifactArrangement`.
         """
-        arrangement_id = f"arrangement/{len(self.arrangements)}"
+        arrangement_id = _free_id(
+            "arrangement", {arr.arrangement_id for arr in self.arrangements}
+        )
         arrangement = ArtifactArrangement.load_snapshot(
             filepath=filepath,
             target_composition=self.composition,
@@ -501,7 +520,9 @@ class TransparentResearchObject(TROVModel):
                     f"Available: {sorted(available_ids)}"
                 )
 
-        performance_id = f"trp/{len(self.performances)}"
+        performance_id = _free_id(
+            "trp", {perf.performance_id for perf in self.performances}
+        )
 
         # Build ArrangementBinding objects with auto-generated IDs.  A single
         # counter across both lists keeps IDs unique within the performance.
@@ -649,14 +670,10 @@ class TransparentResearchObject(TROVModel):
         )
         self._check_attribute_warrants(value, warranted_by)
 
-        # Loaded ids need not run from 0 to n-1; reusing one would merge two
-        # claims into one node.
-        taken = {attribute.attribute_id for attribute in self.attributes}
-        n = len(self.attributes)
-        while f"tro/attribute/{n}" in taken:
-            n += 1
         attribute = TROAttribute(
-            attribute_id=f"tro/attribute/{n}",
+            attribute_id=_free_id(
+                "tro/attribute", {attr.attribute_id for attr in self.attributes}
+            ),
             attribute_type=value,
             warranted_by_ids=warranted_by,
         )
