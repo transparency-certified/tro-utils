@@ -344,9 +344,7 @@ class TestVerifySignature:
             json.dump(data, fp, indent=2, sort_keys=True)
 
         with pytest.raises(RuntimeError, match="trov:publicKey is given more than"):
-            TRO(filepath=signed_tro).verify_signature(
-                use_embedded_key=use_embedded_key
-            )
+            TRO(filepath=signed_tro).verify_signature(use_embedded_key=use_embedded_key)
 
     def test_valid_signature_with_wrong_embedded_key(self, mislabeled_tro):
         result = TRO(filepath=mislabeled_tro).verify_signature()
