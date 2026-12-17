@@ -107,10 +107,11 @@ def is_conforming_capability_id(value: Any) -> bool:
     """Return whether *value* may identify a TRS capability.
 
     A capability belongs to the TRS rather than to any one declaration, so it
-    has to be named the same way everywhere: an absolute IRI or a compact IRI.
-    Unlike a TRS ``@id``, the ``trov`` prefix is allowed here -- the usual
-    identifier for a capability *is* its vocabulary term, e.g.
-    ``trov:CanRecordInternetAccess``.
+    has to be named the same way everywhere: by a full URL, as the TRACE
+    Specification puts it -- an absolute IRI, or a compact IRI, which
+    expands to one.  It must not be a TROV term, written under the ``trov``
+    prefix or in full: ``trov:CanRecordInternetAccess`` names the class, and
+    a capability with that ``@id`` would be the same RDF node as it.
 
     Args:
         value: A candidate ``@id``.
@@ -118,7 +119,7 @@ def is_conforming_capability_id(value: Any) -> bool:
     Returns:
         ``True`` when *value* conforms.
     """
-    return iri_prefix(value) is not None
+    return iri_prefix(value) is not None and not is_trov_term(value)
 
 
 def validate_capability_id(value: Any, source: str = "capability @id") -> str:
@@ -138,12 +139,14 @@ def validate_capability_id(value: Any, source: str = "capability @id") -> str:
     if is_conforming_capability_id(value):
         return value
     raise ValueError(
-        f"{source} must be an absolute IRI or a compact IRI -- usually the "
-        f"capability's own term, e.g. 'trov:CanRecordInternetAccess' -- so "
-        f"that trov:warrantedBy refers to the same capability wherever it is "
-        f"mentioned; got {value!r}. A relative id such as 'trs/capability/1' "
-        f"resolves against whichever document contains it. Omit @id to use "
-        f"the capability's @type."
+        f"{source} must be an absolute IRI, such as "
+        f"'https://trs.example.org/capability/internet-isolation', or a "
+        f"compact IRI outside the TROV namespace, so that trov:warrantedBy "
+        f"refers to the same capability wherever it is mentioned; got "
+        f"{value!r}. A relative id such as 'trs/capability/1' resolves "
+        f"against whichever document contains it, and a TROV term such as "
+        f"'trov:CanRecordInternetAccess' names the vocabulary's class, not "
+        f"the TRS's capability."
     )
 
 
@@ -625,8 +628,7 @@ class TRSCapability(TROVModel):
 
     The ``@id`` is what ``trov:warrantedBy`` points at from a performance
     attribute, so it has to name the same capability in every declaration --
-    see :func:`is_conforming_capability_id`.  A profile that states no ``@id``
-    gets the capability's own term, which is the usual identifier for it.
+    see :func:`is_conforming_capability_id`.
     """
 
     capability_id: str
@@ -643,18 +645,17 @@ class TRSCapability(TROVModel):
         """Build a capability from one ``trov:hasCapability`` profile entry.
 
         Args:
-            data: Dict with ``@type`` and an optional ``@id``.
+            data: Dict with ``@id`` and ``@type``.
 
         Returns:
-            :class:`TRSCapability` identified by its stated ``@id``, or by its
-            ``@type`` when none is stated.
+            :class:`TRSCapability` instance.
 
         Raises:
-            ValueError: If a stated ``@id`` cannot identify a capability, if
-                the entry has no usable ``@type`` -- among them a ``trov:``
-                type TROV does not define as a capability -- or if a type of
-                the TRS's own is given no ``@id``.  Such a type is checked
-                against its ``trov:customTerm`` by
+            ValueError: If the entry has no ``@id``, or one that cannot
+                identify a capability, or has no usable ``@type`` -- among
+                them a ``trov:`` type TROV does not define as a capability.
+                A type of the TRS's own is checked against its
+                ``trov:customTerm`` by
                 :meth:`TrustedResearchSystem.from_profile`.
         """
         from tro_utils import TROVCapability  # avoid circular at module level
@@ -667,23 +668,19 @@ class TRSCapability(TROVModel):
         # Checked here, not only at save(), so that a profile naming no TROV
         # capability fails before an arrangement is hashed.
         validate_trov_types(capability_type, TROVCapability, "capability")
-        if "@id" in data:
-            capability_id = validate_capability_id(
-                data["@id"], "TRS profile capability @id"
-            )
-        elif not is_trov_term(capability_type):
-            # Named by its type, it would be the same RDF node as the type's
-            # trov:customTerm declaration.
+        # Named by its type, a capability would be the same RDF node as the
+        # TROV class or trov:customTerm declaration; tro-utils mints no URL
+        # in the TRS's namespace for it.
+        if "@id" not in data:
             raise ValueError(
-                f"A TRS profile capability of the TRS's own type "
-                f"{capability_type!r} needs an @id"
+                f"A TRS profile capability needs an @id, a URL the TRS "
+                f"controls such as "
+                f"'https://trs.example.org/capability/internet-isolation'; "
+                f"the {capability_type!r} capability has none"
             )
-        else:
-            # Its trov: name, however the type is written, so the TRS's
-            # capability keeps one id wherever it is mentioned.
-            capability_id = validate_capability_id(
-                compact_trov(capability_type), "TRS profile capability @type"
-            )
+        capability_id = validate_capability_id(
+            data["@id"], "TRS profile capability @id"
+        )
         return cls(capability_id=capability_id, capability_type=capability_type)
 
     # ------------------------------------------------------------------

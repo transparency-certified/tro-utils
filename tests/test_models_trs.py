@@ -12,7 +12,8 @@ class TestTRSCapability:
 
     def test_to_from_jsonld(self):
         cap = TRSCapability(
-            "trov:CanProvideInternetIsolation", "trov:CanProvideInternetIsolation"
+            "https://example.org/trs/capability/isolation",
+            "trov:CanProvideInternetIsolation",
         )
         jld = cap.to_jsonld()
         restored = TRSCapability.from_jsonld(jld)
@@ -53,7 +54,7 @@ class TestTrustedResearchSystem:
             },
             "trov:hasCapability": [
                 {
-                    "@id": "trov:CanProvideInternetIsolation",
+                    "@id": "https://example.org/trs/capability/isolation",
                     "@type": "trov:CanProvideInternetIsolation",
                 }
             ],
@@ -92,7 +93,7 @@ class TestTrustedResearchSystem:
             description="desc",
             capabilities=[
                 TRSCapability(
-                    "trov:CanProvideInternetIsolation",
+                    "https://example.org/trs/capability/isolation",
                     "trov:CanProvideInternetIsolation",
                 )
             ],
@@ -180,7 +181,8 @@ class TestProfileCapabilityTypes:
 
 TROV = "https://w3id.org/trace/trov/0.2#"
 TROV_0_1 = "https://w3id.org/trace/trov/0.1#"
-ISOLATION = {"@type": "trov:CanProvideInternetIsolation"}
+ISOLATION_ID = "https://trs.example.org/capability/internet-isolation"
+ISOLATION = {"@id": ISOLATION_ID, "@type": "trov:CanProvideInternetIsolation"}
 RUN = {"@id": "https://trs.example.org/run"}
 
 
@@ -286,12 +288,7 @@ class TestTROVKeySpellings:
 
         written = trs.to_jsonld()
 
-        assert written["trov:hasCapability"] == [
-            {
-                "@id": "trov:CanProvideInternetIsolation",
-                "@type": "trov:CanProvideInternetIsolation",
-            }
-        ]
+        assert written["trov:hasCapability"] == [ISOLATION]
         assert "trov:hasOperatingProcedure" not in written
 
     def test_capability_given_twice_reported_before_warrants(self, tmp_path):
@@ -368,7 +365,10 @@ class TestTROVKeySpellings:
                 {
                     "@id": "https://trs.example.org/",
                     "trov:hasCapability": [
-                        {"@type": "trov:CanEnsureCodeIncludedInTROPackage"}
+                        {
+                            "@id": "https://trs.example.org/capability/code",
+                            "@type": "trov:CanEnsureCodeIncludedInTROPackage",
+                        }
                     ],
                 }
             )

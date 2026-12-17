@@ -51,16 +51,22 @@ the same identifier in every declaration that mentions it:
     "schema:name": "Some Operator"
   },
   "trov:hasCapability": [
-    { "@type": "trov:CanProvideInternetIsolation" }
+    {
+      "@id": "https://wholetale.org/capability/internet-isolation",
+      "@type": "trov:CanProvideInternetIsolation"
+    }
   ]
 }
 ```
 
 A capability is identified by the `@id` of its `trov:hasCapability` entry, and
 that is what `trov:warrantedBy` points at from every performance attribute
-claiming it. It must be a compact or absolute IRI; omitting `@id`, as above,
-uses the capability's own term, which is the usual identifier for it. A
-relative id such as `trs/capability/1` is rejected.
+claiming it. The capability belongs to the TRS and is shared across TROs, so
+its `@id` is required, and must be a full URL the TRS controls, as above, or a
+compact IRI that expands to one. It must not be a TROV term, such as
+`trov:CanProvideInternetIsolation`: that names the vocabulary's class, and a
+capability with it as its `@id` would be the same RDF node as the class. A
+relative id such as `trs/capability/1` is rejected too.
 
 The TRS is a `schema:Organization`, so schema.org properties describe it.
 `schema:name` and `schema:description` map onto typed fields; every other key,

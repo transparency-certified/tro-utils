@@ -38,7 +38,7 @@ It uses the `Click` library to define commands and options. Here's a summary of 
 
 5. **The TRS is identified by a stable IRI**: the `@id` of the TRS a declaration defines must be an absolute IRI, or a compact IRI whose prefix is not `trov`, so that the same TRS carries the same identifier in every document that mentions it. A bare `"trs"` does not qualify — it resolves against whichever document happens to contain it. The identifier is taken from the profile's `@id`, else its `schema:url`, else a placeholder saying the TRS is unidentified; a non-conforming `@id` is reported rather than quietly replaced, and a declaration carrying one cannot be saved. Whatever the TRS ends up with is also what `trov:wasConductedBy` and the default `schema:creator` reference.
 
-6. **Capabilities are named by an IRI too**: a capability belongs to the TRS, not to one declaration, so the `@id` a profile gives it — and therefore the `trov:warrantedBy` that each performance attribute points at — must be a compact or absolute IRI. The usual identifier is the capability's own term, so a profile may simply omit `@id` and let the `@type` serve. Unlike the TRS `@id`, the `trov` prefix is allowed here. A relative id such as `trs/capability/1` is reported rather than quietly rewritten, and a declaration carrying one cannot be saved.
+6. **Capabilities are named by a URL too**: a capability belongs to the TRS, not to one declaration, so every profile capability needs an `@id` — and that is what the `trov:warrantedBy` of each performance attribute points at. It must be a full URL the TRS controls, such as `https://trs.example.org/capability/internet-isolation`, or a compact IRI that expands to one. It must not be a TROV term: `trov:CanProvideInternetIsolation` names the vocabulary's class, and a capability with that `@id` would be the same RDF node as the class. A relative id such as `trs/capability/1` is reported rather than quietly rewritten, and a declaration carrying either cannot be saved.
 
 7. **`schema:creator` is a person or an organization**: it serialises as a `schema:Person` or `schema:Organization` node rather than a bare name. `--tro-creator` supplies the name and `--tro-creator-type` says which of the two it is (default: `organization`). With neither given, the TRO is credited to the TRS that assembled it: `trov:wasAssembledBy` already defines the TRS, so `schema:creator` just references it by `@id` rather than defining it a second time. Such a creator keeps following the TRS, so correcting the TRS `@id` corrects it too, and `tro.creator` and the report still name the TRS. A creator that carries the TRS `@id` but describes some other agent is reported, and a declaration carrying one cannot be saved.
 
@@ -89,11 +89,11 @@ $ cat trs.jsonld
     "rdfs:comment": "TRS that can monitor netowork accesses or provide Internet isolation",
     "trov:hasCapability": [
       {
-        "@id": "trov:CanRecordInternetAccess",
+        "@id": "http://127.0.0.1/capability/internet-access-recording",
         "@type": "trov:CanRecordInternetAccess"
       },
       {
-        "@id": "trov:CanProvideInternetIsolation",
+        "@id": "http://127.0.0.1/capability/internet-isolation",
         "@type": "trov:CanProvideInternetIsolation"
       }
     ],
@@ -161,6 +161,23 @@ allow:
   cannot be saved**, whether written as a `trov:` name or as a full IRI. A TRS
   profile listing `trov:CanDetectInternetAccess`, say, is refused as soon as it
   is loaded, before anything is hashed.
+- **A capability needs an `@id` of its own, a URL, not a TROV term.** The
+  TRACE Specification gives the TRS and its capabilities full URLs, as they
+  are shared across TROs. Earlier releases named a profile capability
+  without `@id` by its type, and the README's example profile gave
+  `"@id": "trov:CanProvideInternetIsolation"` explicitly; either way the
+  capability became the same RDF node as the TROV class, and every
+  `trov:warrantedBy` pointed at the class. A profile capability without
+  `@id`, or with a TROV term as its `@id` (under `trov:` or in full), is now
+  refused when the profile loads. Give each a URL under a domain the TRS
+  controls, such as `https://trs.example.org/capability/internet-isolation`;
+  a compact IRI outside TROV, such as `ex:internet-isolation`, is still
+  accepted. A declaration made with such a profile loads, and can be
+  reported on and verified, but cannot be saved — so not extended or
+  signed — until its capability `@id`s and the warrants pointing at them are
+  changed. Changing them changes what the capability is called, so do it
+  once, for every TRO the TRS makes from then on. `attribute add -w` and
+  `performance add -a TYPE=CAPABILITY_ID` name a capability by that URL.
 - **A capability or performance attribute of a type of the TRS's own needs
   that type declared under the TRS's `trov:customTerm`**, as the TRACE
   Specification requires: `{"@id": "mytrs:CanProvideAuditLogging",
@@ -280,6 +297,9 @@ allow:
   - `TrustedResearchSystem.custom_terms` holds the new `CustomTerm` models.
     An item of `add_performance`'s `attrs` may be a `(type, capability_id)`
     tuple naming the attribute's warrant.
+  - `TRSCapability.from_profile_entry` requires an `@id`, and
+    `is_conforming_capability_id` / `validate_capability_id` refuse a TROV
+    term.
 
 ## Upgrading to 0.7.0
 
@@ -400,7 +420,8 @@ written, and a fourth in what is accepted:
 - **A capability's `@id` must be an IRI.** 0.4.x profiles conventionally used
   `trs/capability/{i}`, which `trov:warrantedBy` then copied into every
   performance attribute. Drop the `@id` from each `trov:hasCapability` entry
-  and the capability's own term is used instead.
+  and the capability's own term is used instead. (Since 0.8.0, give each a
+  URL instead; see [Upgrading to 0.8.0](#upgrading-to-080).)
 - **Serialised output differs even when nothing else changed**: timestamps gain
   an offset and artifacts are path-ordered. Both change the bytes of a
   re-serialised declaration, which matters because a signature covers those

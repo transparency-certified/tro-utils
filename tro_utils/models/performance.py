@@ -89,7 +89,7 @@ class PerformanceAttribute(TROVModel):
         return (
             f"{self.attribute_id}: trov:warrantedBy value "
             f"{self.unreadable_warrant!r} is not one reference, such as "
-            f'{{"@id": "trov:CanProvideInternetIsolation"}}'
+            f'{{"@id": "https://trs.example.org/capability/internet-isolation"}}'
         )
 
     def to_jsonld(self) -> dict[str, Any]:

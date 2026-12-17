@@ -32,7 +32,12 @@ END = datetime.datetime(2024, 1, 1, 11, 0, tzinfo=UTC)
 
 PROFILE = {
     "@id": TRS_ID,
-    "trov:hasCapability": [{"@type": "trov:CanProvideInternetIsolation"}],
+    "trov:hasCapability": [
+        {
+            "@id": "https://trs.example.org/capability/internet-isolation",
+            "@type": "trov:CanProvideInternetIsolation",
+        }
+    ],
     "trov:hasOperatingProcedure": [
         {
             "@id": RUN,

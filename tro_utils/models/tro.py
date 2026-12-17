@@ -320,7 +320,7 @@ class TransparentResearchObject(TROVModel):
             raise ValueError(
                 f"trov:hasCapability entry "
                 f"{self.trs.unreadable_capabilities[0]!r} is not a node, such as "
-                f'{{"@id": "trov:CanProvideInternetIsolation", '
+                f'{{"@id": "https://trs.example.org/capability/internet-isolation", '
                 f'"@type": "trov:CanProvideInternetIsolation"}}'
             )
         for capability in self.trs.capabilities:
