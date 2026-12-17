@@ -584,22 +584,40 @@ tro_model.save("my.jsonld")
 
 ### Enums
 
-`tro_utils.TROVCapability` maps capability names to `trov:Can*` JSON-LD types.
-`tro_utils.TRPAttribute` maps the same names to `trov:*` performance-attribute types.
-Use `TROVCapability.translate(trp_member)` to convert between the two.
+`tro_utils.TROVCapability` maps capability names to the `trov:Can*` capability types TROV 0.2 defines.
+`tro_utils.TRPAttribute` maps the same names to the performance-attribute types they warrant,
+and `tro_utils.TROAttributeType` to the TRO-attribute types.
+Use `TROVCapability.translate(member)` to find the capability that warrants an attribute.
 
 ```python
-from tro_utils import TROVCapability, TRPAttribute
+from tro_utils import TROAttributeType, TROVCapability, TRPAttribute
 
 cap = TROVCapability.NET_ISOLATION        # "trov:CanProvideInternetIsolation"
 attr = TRPAttribute.NET_ISOLATION         # "trov:InternetIsolation"
 assert TROVCapability.translate(attr) == cap
+
+tro_attr = TROAttributeType.CODE_INCLUDED  # "trov:CodeIncludedInTROPackage"
+assert TROVCapability.translate(tro_attr) == TROVCapability.CODE_INCLUDED
 ```
 
-Available enum keys: `RECORD_NETWORK`, `NET_ISOLATION`, `ENV_ISOLATION`, `NON_INTERACTIVE`,
-`EXCLUDE_INPUT`, `EXCLUDE_OUTPUT`, `ALL_DATA_INCLUDED`, `REQUIRE_INPUT_DATA`,
-`REQUIRE_LOCAL_DATA`, `DATA_PERSIST`, `OUTPUT_INCLUDED`, `CODE_INCLUDED`,
-`SOFTWARE_RECORD`, `NET_ACCESS`, `MACHINE_ENFORCEMENT`.
+| Key | `TROVCapability` | `TRPAttribute` | `TROAttributeType` |
+|-----|:---:|:---:|:---:|
+| `RECORD_NETWORK` | ✓ | ✓ | |
+| `NET_ISOLATION` | ✓ | ✓ | |
+| `ENV_ISOLATION` | ✓ | ✓ | |
+| `NON_INTERACTIVE` | ✓ | ✓ | |
+| `REQUIRE_LOCAL_DATA` | ✓ | ✓ | |
+| `SOFTWARE_RECORD` | ✓ | ✓ | |
+| `MACHINE_ENFORCEMENT` | ✓ | ✓ | |
+| `EXCLUDE_INPUT` | ✓ | | ✓ |
+| `EXCLUDE_OUTPUT` | ✓ | | ✓ |
+| `ALL_DATA_INCLUDED` | ✓ | | ✓ |
+| `DATA_PERSIST` | ✓ | | ✓ |
+| `OUTPUT_INCLUDED` | ✓ | | ✓ |
+| `CODE_INCLUDED` | ✓ | | ✓ |
+| `IDENTIFIES_ALL_INPUT` | | | ✓ |
+
+`IDENTIFIES_ALL_INPUT` has no capability: TROV warrants it by attributes of the TRO's performances.
 
 ---
 

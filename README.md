@@ -4,7 +4,7 @@
 [![Zenodo](https://zenodo.org/badge/765298086.svg)](https://zenodo.org/doi/10.5281/zenodo.11130420)
 [![Documentation Status](https://readthedocs.org/projects/tro-utils/badge/?version=latest)](https://tro-utils.readthedocs.io/en/latest/?version=latest)
 
-This package provides a set of utilities for working with Transparent Research Objects (TROs). It is designed to be used in conjunction with the [TRO specification](https://transparency-certified.github.io/trace-specification/docs/specifications/tro/0.1/index.html).
+This package provides a set of utilities for working with Transparent Research Objects (TROs). It is designed to be used in conjunction with the [TRACE Specification](https://transparency-certified.github.io/trace-specification/docs/specifications.html), and writes TRO declarations in [TROV 0.2](https://w3id.org/trace/trov/0.2).
 
 **📚 [Read the Full Documentation](https://tro-utils.readthedocs.io/en/latest/?version=latest)**
 
@@ -140,6 +140,51 @@ $ tro-utils --declaration sample_tro.jsonld performance list
  $ curl -LO https://raw.githubusercontent.com/craig-willis/trace-report/main/templates/tro.md.jinja2
  $ tro-utils --declaration sample_tro.jsonld report --template tro.md.jinja2 -o report.md
 ```
+
+## Upgrading to 0.8.0
+
+Declarations are now written in TROV 0.2: the `trov` prefix is
+`https://w3id.org/trace/trov/0.2#` and `trov:vocabularyVersion` is `"0.2"`,
+which TROV requires to match. TROV 0.2 defines the same terms as TROV 0.1, so
+for a declaration that used them correctly nothing else in what gets written
+changes. What changes is what tro-utils lets you write that TROV does not
+allow:
+
+- **TROV 0.1 declarations do not load.** Building on, signing, verifying or
+  reporting on one is refused with a pointer to `tro-utils < 0.8.0`: check a
+  TRO with the release that made it. Nor does a declaration whose `trov` prefix
+  is not the namespace of the version it declares, or one in a TROV version
+  newer than 0.2.
+- **A capability or attribute with a TROV type TROV 0.2 does not define for it
+  cannot be saved**, whether written as a `trov:` name or as a full IRI. A TRS
+  profile listing `trov:CanDetectInternetAccess`, say, is refused as soon as it
+  is loaded, before anything is hashed. Types under the TRS's own prefix are
+  not checked.
+- **`performance add -a` accepts only the seven TRP attribute types TROV
+  defines.** TRO-level attributes (`trov:InputsExcluded`,
+  `trov:OutputsExcluded`, `trov:AllInputDataIncludedInTROPackage`,
+  `trov:InputDataPersistedAfterRun`, `trov:OutputDataIncludedInTROPackage`,
+  `trov:CodeIncludedInTROPackage`) describe the TRO as a whole, and TROV does
+  not allow them on a performance; tro-checks reports a declaration carrying
+  one. tro-utils does not yet record TRO attributes under `trov:hasAttribute`.
+  `trov:RequiredInputDataExistsBeforeRun` and `trov:InternetAccessDetection`
+  are gone, as no version of TROV defines them.
+- **`--extra-context` cannot rebind `rdf`, `rdfs`, `trov` or `schema`.**
+  Rebinding `trov` made a declaration that disagreed with its own version and
+  could not be read back.
+- **Python API:**
+  - `TransparentResearchObject` loses its `vocabulary_version` field: a
+    declaration is always written in TROV 0.2. Code that passes the fields
+    after it positionally must pass them by keyword instead.
+  - `TROVCapability` lists the 13 capability types of TROV 0.2. It loses
+    `REQUIRE_INPUT_DATA` (`trov:CanRequireInputDataExistsBeforeRun`) and
+    `NET_ACCESS` (`trov:CanDetectInternetAccess`), which TROV does not define.
+  - `TRPAttribute` lists the 7 performance-attribute types. It loses those two
+    keys, and the six TRO-level ones (`EXCLUDE_INPUT`, `EXCLUDE_OUTPUT`,
+    `ALL_DATA_INCLUDED`, `DATA_PERSIST`, `OUTPUT_INCLUDED`, `CODE_INCLUDED`),
+    which move to the new `TROAttributeType` alongside `IDENTIFIES_ALL_INPUT`
+    (`trov:IdentifiesAllInputData`). See
+    [Enums](https://tro-utils.readthedocs.io/en/latest/usage.html#enums).
 
 ## Upgrading to 0.7.0
 

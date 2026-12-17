@@ -1,6 +1,6 @@
 """TROAttribute model.
 
-Represents a TRO-level attribute warranted by a performance attribute.
+Represents a transparency claim about a TRO as a whole.
 """
 
 from __future__ import annotations
@@ -13,10 +13,11 @@ from ._base import TROVModel
 
 @dataclass
 class TROAttribute(TROVModel):
-    """A TRO-level attribute (e.g. ``trov:IncludesAllInputData``).
+    """A TRO-level attribute (e.g. ``trov:IdentifiesAllInputData``).
 
-    TRO attributes are warranted by one or more
-    :class:`~tro_utils.models.performance.PerformanceAttribute` instances.
+    A TRO attribute is warranted by a TRS capability, either directly or
+    through :class:`~tro_utils.models.performance.PerformanceAttribute`
+    instances.  See :class:`~tro_utils.TROAttributeType`.
     """
 
     attribute_id: str

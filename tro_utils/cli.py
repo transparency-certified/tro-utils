@@ -12,6 +12,7 @@ from . import TRPAttribute, __version__
 from .models.arrangement import ArtifactArrangement
 from .models.composition import ArtifactComposition
 from .models.hashing import DEFAULT_ALGORITHMS, SUPPORTED_ALGORITHMS, Hasher, is_keyed
+from .models.tro import validate_extra_context
 from .replication_package import ReplicationPackage
 from .tro_utils import TRO, normalize_fingerprint
 
@@ -112,6 +113,10 @@ def _parse_extra_context_value(ctx, param, value):
             )
         prefix, _, uri = v.partition("=")
         result[prefix] = uri
+    try:
+        validate_extra_context(result)
+    except ValueError as err:
+        raise click.BadParameter(str(err), param=param, ctx=ctx) from err
     return result
 
 
@@ -957,7 +962,10 @@ def generate_report(ctx, template, output):
     type=click.Choice([cap.value for cap in TRPAttribute]),
     required=False,
     multiple=True,
-    help="Capabilities of the performance",
+    help=(
+        "Transparency attribute claimed for the performance; the TRS must "
+        "declare the capability that warrants it. May be repeated."
+    ),
 )
 @click.option(
     "--accessed",

@@ -91,3 +91,52 @@ class TestExtraContext:
             data = json.load(f)
         assert data["@context"]["ex"] == "http://example.org/"
         assert data["@context"]["foaf"] == "http://xmlns.com/foaf/0.1/"
+
+    @pytest.mark.parametrize("prefix", ["trov", "rdf", "rdfs", "schema"])
+    def test_reserved_prefix_cannot_be_rebound(self, tmp_path, prefix):
+        """Rebinding trov would save a declaration whose prefix disagrees with
+        its trov:vocabularyVersion, which nothing can read back."""
+        with pytest.raises(ValueError, match="reserved"):
+            TRO(
+                filepath=str(tmp_path / "tro.jsonld"),
+                extra_context={prefix: "https://w3id.org/trace/trov/0.1#"},
+            )
+
+    def test_reserved_prefix_with_its_own_namespace_is_accepted(self, tmp_path):
+        TRO(
+            filepath=str(tmp_path / "tro.jsonld"),
+            extra_context={"trov": "https://w3id.org/trace/trov/0.2#"},
+        ).save()
+
+    def test_save_refuses_rebound_reserved_prefix(self, tmp_path):
+        tro = TransparentResearchObject()
+        tro.extra_context = {"trov": "https://w3id.org/trace/trov/0.1#"}
+        with pytest.raises(ValueError, match="reserved"):
+            tro.save(str(tmp_path / "tro.jsonld"))
+
+    def test_cli_refuses_rebound_reserved_prefix(self, tmp_path):
+        from click.testing import CliRunner
+
+        from tro_utils.cli import cli
+
+        workspace = tmp_path / "w"
+        workspace.mkdir()
+        (workspace / "a.txt").write_text("a")
+        tro_file = tmp_path / "tro.jsonld"
+
+        result = CliRunner().invoke(
+            cli,
+            [
+                "--declaration",
+                str(tro_file),
+                "--extra-context",
+                "trov=https://w3id.org/trace/trov/0.1#",
+                "arrangement",
+                "add",
+                str(workspace),
+            ],
+        )
+
+        assert result.exit_code == 2
+        assert "reserved" in result.output
+        assert not tro_file.exists()
