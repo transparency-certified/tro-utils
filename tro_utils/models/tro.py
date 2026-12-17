@@ -43,6 +43,7 @@ def trov_namespace(version: str) -> str:
     """Return the namespace TROV *version* defines its terms under."""
     return f"https://w3id.org/trace/trov/{version}#"
 
+
 #: The signing mechanism TROV predefines for a detached GPG signature.
 GPG_SIGNING = "trov:GPGSigning"
 

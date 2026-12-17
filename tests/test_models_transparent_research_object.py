@@ -154,7 +154,10 @@ class TestTransparentResearchObject:
         trs_id = graph["trov:wasAssembledBy"]["@id"]
         if where == "capability":
             graph["trov:wasAssembledBy"]["trov:hasCapability"] = [
-                {"@id": "trov:CanDetectInternetAccess", "@type": "trov:CanDetectInternetAccess"}
+                {
+                    "@id": "trov:CanDetectInternetAccess",
+                    "@type": "trov:CanDetectInternetAccess",
+                }
             ]
         elif where == "performance attribute":
             graph["trov:hasPerformance"] = [
@@ -203,8 +206,12 @@ class TestTransparentResearchObject:
         tro = self._make_tro()
         with pytest.raises(ValueError, match="not a performance attribute type"):
             tro.add_performance(
-                start_time=datetime.datetime(2024, 1, 1, 10, 0, tzinfo=datetime.timezone.utc),
-                end_time=datetime.datetime(2024, 1, 1, 11, 0, tzinfo=datetime.timezone.utc),
+                start_time=datetime.datetime(
+                    2024, 1, 1, 10, 0, tzinfo=datetime.timezone.utc
+                ),
+                end_time=datetime.datetime(
+                    2024, 1, 1, 11, 0, tzinfo=datetime.timezone.utc
+                ),
                 attrs=[attr],
             )
         assert tro.performances == []
