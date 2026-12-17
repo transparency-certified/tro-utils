@@ -179,6 +179,14 @@ allow:
   changed. Changing them changes what the capability is called, so do it
   once, for every TRO the TRS makes from then on. `attribute add -w` and
   `performance add -a TYPE=CAPABILITY_ID` name a capability by that URL.
+- **A capability keeps its other keys.** Earlier releases kept only a
+  capability's `@id` and `@type`, and dropped anything else (an
+  `rdfs:label`, or an `rdfs:seeAlso` link to the TRS's documentation of
+  the capability) without a word: from a profile, and from a loaded
+  declaration when it was saved again. Such keys are now written as given.
+  A key that would change what the capability is, or say something about
+  another node, is refused instead: a JSON-LD keyword such as `@context`,
+  `rdf:type`, or a TROV term.
 - **A capability or performance attribute of a type of the TRS's own needs
   that type declared under the TRS's `trov:customTerm`**, as the TRACE
   Specification requires: `{"@id": "mytrs:CanProvideAuditLogging",
@@ -303,6 +311,9 @@ allow:
     `validate_capability_id` refuses a TROV term. `is_conforming_capability_id`
     is now `is_conforming_trs_owned_id`, the rule capability, operating
     procedure and custom term `@id`s share.
+  - `TRSCapability` gains `extra_fields`, holding a capability's keys other
+    than `@id` and `@type`.
+    `TRSCapability.extra_fields_problem()` reports the keys it cannot carry.
 
 ## Upgrading to 0.7.0
 

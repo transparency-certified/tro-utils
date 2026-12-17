@@ -21,6 +21,113 @@ class TestTRSCapability:
         assert restored.capability_type == cap.capability_type
 
 
+class TestCapabilityExtraKeys:
+    """Keys of a capability other than @id and @type are kept as written:
+    dropping them would change what a signed declaration says."""
+
+    ENTRY = {
+        "@id": "https://trs.example.org/capabilities#internet-isolation",
+        "@type": "trov:CanProvideInternetIsolation",
+        "rdfs:label": "Internet isolation",
+        "rdfs:seeAlso": {"@id": "https://trs.example.org/capabilities"},
+    }
+
+    def test_profile_entry_keeps_them(self):
+        cap = TRSCapability.from_profile_entry(self.ENTRY)
+
+        assert cap.extra_fields == {
+            "rdfs:label": "Internet isolation",
+            "rdfs:seeAlso": {"@id": "https://trs.example.org/capabilities"},
+        }
+        assert cap.to_jsonld() == self.ENTRY
+
+    def test_profile_keeps_them(self):
+        trs = TrustedResearchSystem.from_profile(
+            {"@id": "https://trs.example.org/", "trov:hasCapability": [self.ENTRY]}
+        )
+        assert trs.to_jsonld()["trov:hasCapability"] == [self.ENTRY]
+
+    def test_declaration_keeps_them_when_saved_again(self, tmp_path):
+        """A declaration written by another tool loses nothing on re-save."""
+        import json
+
+        from tro_utils.models import TransparentResearchObject
+
+        tro = TransparentResearchObject(
+            trs=TrustedResearchSystem.from_profile(
+                {"@id": "https://trs.example.org/", "trov:hasCapability": [self.ENTRY]}
+            )
+        )
+        path = tmp_path / "tro.jsonld"
+        tro.save(path)
+
+        TransparentResearchObject.load(path).save(path)
+
+        trs = json.loads(path.read_text())["@graph"][0]["trov:wasAssembledBy"]
+        assert trs["trov:hasCapability"] == [self.ENTRY]
+
+    def test_they_cannot_replace_id_or_type(self):
+        cap = TRSCapability(
+            "https://trs.example.org/cap",
+            "trov:CanProvideInternetIsolation",
+            extra_fields={"@id": "https://elsewhere.org/", "@type": "ex:Other"},
+        )
+        assert cap.to_jsonld() == {
+            "@id": "https://trs.example.org/cap",
+            "@type": "trov:CanProvideInternetIsolation",
+        }
+
+    # Each would change what the capability is, or say something about
+    # another node, in a declaration tro-utils writes unchecked.
+    REFUSED = [
+        ("rdf:type", {"@id": "trov:CanRecordInternetAccess"}),
+        (
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+            {"@id": "https://w3id.org/trace/trov/0.2#CanRecordInternetAccess"},
+        ),
+        ("@context", {"trov": "https://elsewhere.example/#"}),
+        ("@reverse", {"trov:hasCapability": {"@id": "https://other.example/"}}),
+        ("@graph", [{"@id": "ex:node"}]),
+        ("trov:hasCapability", {"@id": "https://trs.example.org/cap2"}),
+        ("https://w3id.org/trace/trov/0.2#limitation", ["none"]),
+    ]
+
+    @pytest.mark.parametrize("key,value", REFUSED)
+    def test_profile_refuses_keys_that_change_it(self, key, value):
+        with pytest.raises(ValueError, match="cannot carry") as excinfo:
+            TRSCapability.from_profile_entry({**self.ENTRY, key: value})
+        assert repr(key) in str(excinfo.value)
+
+    @pytest.mark.parametrize("key,value", REFUSED)
+    def test_save_refuses_them_from_a_loaded_declaration(self, key, value, tmp_path):
+        """A declaration loads with such a key, as loading is permissive,
+        but is not written back with it."""
+        import json
+
+        from tro_utils.models import TransparentResearchObject
+
+        path = tmp_path / "tro.jsonld"
+        TransparentResearchObject(
+            trs=TrustedResearchSystem.from_profile(
+                {"@id": "https://trs.example.org/", "trov:hasCapability": [self.ENTRY]}
+            )
+        ).save(path)
+        data = json.loads(path.read_text())
+        data["@graph"][0]["trov:wasAssembledBy"]["trov:hasCapability"][0][key] = value
+        path.write_text(json.dumps(data))
+
+        tro = TransparentResearchObject.load(path)
+        assert tro.trs.capabilities[0].extra_fields[key] == value
+        with pytest.raises(ValueError, match="cannot carry"):
+            tro.save(path)
+
+    def test_other_prefixes_are_allowed(self):
+        cap = TRSCapability.from_profile_entry(
+            {**self.ENTRY, "schema:url": "https://trs.example.org/isolation"}
+        )
+        assert cap.extra_fields_problem() is None
+
+
 class TestTrustedResearchSystem:
     """Unit tests for TrustedResearchSystem."""
 

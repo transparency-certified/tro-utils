@@ -68,6 +68,11 @@ compact IRI that expands to one. It must not be a TROV term, such as
 capability with it as its `@id` would be the same RDF node as the class. A
 relative id such as `trs/capability/1` is rejected too, as is an `@id` two
 capabilities share: in RDF they would be one node of both types.
+Any other key on a capability, such as an `rdfs:label` or an `rdfs:seeAlso`
+link to the TRS's own description of how it provides the capability, is
+written into the declaration as given. A JSON-LD keyword such as
+`@context` or `@reverse`, `rdf:type`, or a TROV term is refused: each would
+change what the capability is, or say something about another node.
 
 The TRS is a `schema:Organization`, so schema.org properties describe it.
 `schema:name` and `schema:description` map onto typed fields; every other key,
