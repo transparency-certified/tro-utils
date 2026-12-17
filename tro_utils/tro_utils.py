@@ -224,7 +224,8 @@ class TRO:
 
         if profile is not None and pathlib.Path(profile).exists():
             print(f"Loading profile from {profile}")
-            self.profile = json.load(open(profile))
+            with open(profile) as f:
+                self.profile = json.load(f)
         else:
             self.profile = {
                 "schema:description": "Default TRS with no capabilities",
