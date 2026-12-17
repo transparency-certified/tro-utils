@@ -98,11 +98,14 @@ the report:
 ```
 
 The disclaimer is one string. The limitations are an array of strings, one per
-limitation, even when there is only one. A profile giving either in another
-form, such as a bare string for `trov:limitation` or a language-tagged
-`{"@value": ..., "@language": ...}`, is refused when it loads, and a
-declaration holding one loads but cannot be saved. TROV defines both, but the
-TRACE Specification does not describe them yet (see
+limitation, even when there is only one. Neither may be blank, and the array
+may not be empty: a TRS with nothing to state leaves the property out. Either
+may be written as a `trov:` name or as a full IRI, but not both. A profile
+giving either in another form, such as a bare string for
+`trov:limitation` or a language-tagged `{"@value": ..., "@language": ...}`,
+is refused when it loads, and a declaration holding one loads but cannot be
+saved. TROV defines both, but the TRACE Specification does not describe them
+yet (see
 [trace-specification#37](https://github.com/transparency-certified/trace-specification/issues/37)),
 so tro-utils follows tro-checks, which refuses those forms.
 

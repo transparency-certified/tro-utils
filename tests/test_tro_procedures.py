@@ -160,11 +160,21 @@ class TestDisclaimerAndLimitation:
         assert "trov:disclaimer" not in trs.extra_fields
         assert "trov:limitation" not in trs.extra_fields
 
-    @pytest.mark.parametrize("limitation", [["No GPU"], [], ["No GPU", ""]])
+    @pytest.mark.parametrize("limitation", [["No GPU"], ["  No GPU", "No clock "]])
     def test_limitation_written_as_given(self, limitation):
+        # An array even with one; surrounding whitespace is the TRS's own.
         trs = TrustedResearchSystem.from_profile({"trov:limitation": limitation})
 
         assert trs.to_jsonld()["trov:limitation"] == limitation
+
+    def test_every_problem_reported_at_once(self):
+        with pytest.raises(ValueError) as err:
+            TrustedResearchSystem.from_profile(
+                {"trov:disclaimer": ["One", "Two"], "trov:limitation": "No GPU"}
+            )
+
+        assert "trov:disclaimer must be" in str(err.value)
+        assert "trov:limitation must be" in str(err.value)
 
     def test_neither_by_default(self):
         written = TrustedResearchSystem.from_profile({}).to_jsonld()
@@ -175,14 +185,25 @@ class TestDisclaimerAndLimitation:
     @pytest.mark.parametrize(
         "key, value, message",
         [
-            ("trov:disclaimer", ["One", "Two"], "trov:disclaimer must be one string"),
-            ("trov:disclaimer", {"@value": "x", "@language": "en"}, "one string"),
-            ("trov:disclaimer", 3, "one string"),
+            (
+                "trov:disclaimer",
+                ["One", "Two"],
+                "trov:disclaimer must be one non-blank",
+            ),
+            ("trov:disclaimer", {"@value": "x", "@language": "en"}, "one non-blank"),
+            ("trov:disclaimer", 3, "one non-blank string"),
             ("trov:limitation", {"@value": "x"}, "trov:limitation must be an array"),
             # tro-checks: multivalued-property-in-array, even with one value.
             ("trov:limitation", "No GPU", "trov:limitation must be an array"),
-            ("trov:limitation", ["ok", 3], "array of strings"),
-            ("trov:limitation", [["nested"]], "array of strings"),
+            ("trov:limitation", ["ok", 3], "array of non-blank strings"),
+            ("trov:limitation", [["nested"]], "array of non-blank strings"),
+            # The report leaves blanks out, so the declaration would say more
+            # than it shows; a TRS with nothing to state omits the property.
+            ("trov:disclaimer", "", "one non-blank string"),
+            ("trov:disclaimer", " \n\t", "one non-blank string"),
+            ("trov:limitation", [], "array of non-blank strings"),
+            ("trov:limitation", ["No GPU", ""], "array of non-blank strings"),
+            ("trov:limitation", ["   "], "array of non-blank strings"),
         ],
     )
     def test_profile_refused(self, key, value, message):
@@ -205,6 +226,70 @@ class TestDisclaimerAndLimitation:
 
         assert tro.to_jsonld()["@graph"][0]["trov:wasAssembledBy"][key] == value
         with pytest.raises(ValueError, match=f"TRS {key} must be"):
+            tro.save(tmp_path / "tro.jsonld")
+
+    @pytest.mark.parametrize(
+        "key, value, message",
+        [
+            (TROV + "limitation", "No GPU", "trov:limitation must be an array"),
+            (TROV + "disclaimer", ["One"], "trov:disclaimer must be one"),
+        ],
+    )
+    def test_full_iri_profile_key_checked(self, key, value, message):
+        with pytest.raises(ValueError, match=f"TRS profile {message}"):
+            TrustedResearchSystem.from_profile({key: value})
+
+    def test_full_iri_profile_key_typed(self):
+        trs = TrustedResearchSystem.from_profile(
+            {TROV + "disclaimer": "None", TROV + "limitation": ["No GPU"]}
+        )
+
+        assert trs.disclaimer == "None"
+        assert trs.limitation == ["No GPU"]
+        assert trs.extra_fields == {}
+        written = trs.to_jsonld()
+        assert written["trov:limitation"] == ["No GPU"]
+        assert TROV + "limitation" not in written
+
+    @pytest.mark.parametrize("term", ["trov:disclaimer", "trov:limitation"])
+    def test_both_spellings_in_profile_refused(self, term):
+        value = PROFILE[term]
+
+        with pytest.raises(ValueError, match=f"gives {term} more than once"):
+            TrustedResearchSystem.from_profile(
+                {term: value, TROV + term[len("trov:") :]: value}
+            )
+
+    def test_full_iri_declaration_key_read(self, tmp_path):
+        data = _make_tro().to_jsonld()
+        trs = data["@graph"][0]["trov:wasAssembledBy"]
+        trs[TROV + "limitation"] = trs.pop("trov:limitation")
+
+        tro = TransparentResearchObject.from_jsonld(data)
+
+        assert tro.trs.limitation == PROFILE["trov:limitation"]
+        assert tro.trs.extra_fields == {}
+        tro.save(tmp_path / "tro.jsonld")
+
+    @pytest.mark.parametrize("term", ["trov:disclaimer", "trov:limitation"])
+    def test_both_spellings_in_declaration_load_but_are_not_saved(self, tmp_path, term):
+        data = _make_tro().to_jsonld()
+        trs = data["@graph"][0]["trov:wasAssembledBy"]
+        trs[TROV + term[len("trov:") :]] = trs[term]
+
+        tro = TransparentResearchObject.from_jsonld(data)
+
+        # Neither is read, so neither is checked or shown; both are kept.
+        assert getattr(tro.trs, term[len("trov:") :]) is None
+        assert set(tro.trs.extra_fields) == {term, TROV + term[len("trov:") :]}
+        with pytest.raises(ValueError, match=f"TRS {term} is given more than once"):
+            tro.save(tmp_path / "tro.jsonld")
+
+    def test_statement_in_extra_fields_not_saved(self, tmp_path):
+        tro = _make_tro({"@id": TRS_ID})
+        tro.trs.extra_fields[TROV + "limitation"] = "No GPU"
+
+        with pytest.raises(ValueError, match="set TrustedResearchSystem.limitation"):
             tro.save(tmp_path / "tro.jsonld")
 
     def test_round_trip(self, tmp_path):
@@ -804,7 +889,7 @@ class TestReport:
             {"@id": "ex:*emph*<b>x</b>"},
             **{
                 "trov:disclaimer": "    Indented. Note!",
-                "trov:limitation": ["\tTabbed", "", "   "],
+                "trov:limitation": ["\tTabbed"],
             },
         )
         tro.save()
@@ -816,12 +901,16 @@ class TestReport:
         assert "### Limitations\n\n- Tabbed\n\n" in report
 
     def test_blank_disclaimer_has_no_section(self, tmp_path):
-        tro = self._declared(
-            tmp_path, {"@id": RUN}, **{"trov:disclaimer": "", "trov:limitation": [""]}
+        # A profile is refused blanks, but a loaded declaration may hold them.
+        path = tmp_path / "tro.jsonld"
+        TRO(filepath=str(path)).save()
+        data = json.loads(path.read_text())
+        data["@graph"][0]["trov:wasAssembledBy"].update(
+            {"trov:disclaimer": " ", "trov:limitation": ["", "   "]}
         )
-        tro.save()
+        path.write_text(json.dumps(data))
 
-        report = self._report(tmp_path, tmp_path / "tro.jsonld")
+        report = self._report(tmp_path, path)
 
         assert "Disclaimer" not in report
         assert "Limitations" not in report

@@ -13,6 +13,7 @@ from .vocabulary import (
     is_trov_term,
     reference_id,
     single_type,
+    trov_keys,
     validate_trov_types,
 )
 
@@ -26,9 +27,11 @@ _KNOWN_TRS_KEYS = {
     "trov:publicKey",
     "trov:hasCapability",
     "trov:hasOperatingProcedure",
-    "trov:disclaimer",
-    "trov:limitation",
 }
+
+# The TRS's statements, read under their trov: names or in full; see
+# _read_statements().
+_STATEMENT_TERMS = ("trov:disclaimer", "trov:limitation")
 
 #: The one ``@type`` TROV gives an operating procedure.
 OPERATING_PROCEDURE = "trov:OperatingProcedure"
@@ -190,9 +193,27 @@ def duplicate_procedure_id(procedures: list["OperatingProcedure"]) -> Any:
     return None
 
 
-def statement_problems(disclaimer: Any, limitation: Any) -> list[str]:
+def _read_statements(node: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Return ``trov:disclaimer`` and ``trov:limitation`` from *node*, by
+    their ``trov:`` names, and the keys they were read from.
+
+    Each is read whether written as a ``trov:`` name or as a full IRI.  One
+    given under both spellings is not read: it stays among the TRS's other
+    keys, where ``save()`` reports it.
+    """
+    values: dict[str, Any] = {}
+    read: list[str] = []
+    for term in _STATEMENT_TERMS:
+        keys = trov_keys(node, term)
+        if len(keys) == 1:
+            values[term] = node[keys[0]]
+            read.append(keys[0])
+    return values, read
+
+
+def statement_problem(disclaimer: Any, limitation: Any) -> str | None:
     """Return what keeps a TRS's ``trov:disclaimer`` and ``trov:limitation``
-    from conforming, if anything.
+    from conforming, or ``None`` if both do.
 
     The disclaimer is at most one plain string, and the limitations an
     array of plain strings, one per limitation, even when there is one.
@@ -201,22 +222,37 @@ def statement_problems(disclaimer: Any, limitation: Any) -> list[str]:
     (``multivalued-property-in-array``) and a value object such as
     ``{"@value": ..., "@language": "en"}`` in either.
 
+    A blank disclaimer, an empty array, or a blank limitation is refused
+    too: the report leaves blanks out, so a signed declaration would say
+    something its report does not show.  A TRS with nothing to state
+    leaves the property out.
+
     Args:
         disclaimer: The ``trov:disclaimer`` value as written, or ``None``.
         limitation: The ``trov:limitation`` value as written, or ``None``.
+
+    Returns:
+        Every problem, in one message, so that both can be fixed at once.
     """
+
+    def is_text(value: Any) -> bool:
+        return isinstance(value, str) and bool(value.strip())
+
     problems = []
-    if disclaimer is not None and not isinstance(disclaimer, str):
-        problems.append(f"trov:disclaimer must be one string; got {disclaimer!r}")
+    if disclaimer is not None and not is_text(disclaimer):
+        problems.append(
+            f"trov:disclaimer must be one non-blank string; got {disclaimer!r}"
+        )
     if limitation is not None and not (
         isinstance(limitation, list)
-        and all(isinstance(item, str) for item in limitation)
+        and limitation
+        and all(is_text(item) for item in limitation)
     ):
         problems.append(
-            f"trov:limitation must be an array of strings, one per "
+            f"trov:limitation must be an array of non-blank strings, one per "
             f"limitation, even when there is one; got {limitation!r}"
         )
-    return problems
+    return "; ".join(problems) or None
 
 
 @dataclass
@@ -448,7 +484,7 @@ class TrustedResearchSystem(TROVModel):
     unreadable_procedures: list[Any] = field(default_factory=list)
     # trov:disclaimer and trov:limitation, as written: what the TRS does not
     # claim, as one string, and what it does not enforce or record, an
-    # array of one string per limitation.  See statement_problems().
+    # array of one string per limitation.  See statement_problem().
     disclaimer: Any = None
     limitation: Any = None
     extra_fields: dict[str, Any] = field(default_factory=dict)
@@ -474,16 +510,20 @@ class TrustedResearchSystem(TROVModel):
         Args:
             profile: Dict with optional keys ``@id``, ``schema:name``,
                 ``schema:description``, ``trov:publicKey``,
-                ``trov:hasCapability``, ``trov:hasOperatingProcedure``, plus
-                any vendor-specific fields.
+                ``trov:hasCapability``, ``trov:hasOperatingProcedure``,
+                ``trov:disclaimer``, ``trov:limitation``, plus any
+                vendor-specific fields.
             trs_id: Overrides the ``@id`` carried by *profile*.
 
         Returns:
             :class:`TrustedResearchSystem` instance.
 
         Raises:
-            ValueError: If the resolved identifier does not conform, or a
-                capability or operating procedure does not.
+            ValueError: If the resolved identifier does not conform, if a
+                capability or operating procedure does not, or if
+                ``trov:disclaimer`` or ``trov:limitation`` does not -- see
+                :func:`statement_problem` -- or either is given both as a
+                ``trov:`` name and as a full IRI.
         """
         capabilities = [
             TRSCapability.from_profile_entry(cap)
@@ -493,18 +533,27 @@ class TrustedResearchSystem(TROVModel):
             OperatingProcedure.from_profile_entry(entry)
             for entry in as_list(profile.get("trov:hasOperatingProcedure"))
         ]
-        disclaimer = profile.get("trov:disclaimer")
-        limitation = profile.get("trov:limitation")
-        problems = statement_problems(disclaimer, limitation)
-        if problems:
-            raise ValueError(f"TRS profile {problems[0]}")
+        for term in _STATEMENT_TERMS:
+            keys = trov_keys(profile, term)
+            if len(keys) > 1:
+                raise ValueError(f"TRS profile gives {term} more than once: {keys}")
+        statements, read = _read_statements(profile)
+        disclaimer = statements.get("trov:disclaimer")
+        limitation = statements.get("trov:limitation")
+        problem = statement_problem(disclaimer, limitation)
+        if problem is not None:
+            raise ValueError(f"TRS profile {problem}")
         duplicate = duplicate_procedure_id(procedures)
         if duplicate is not None:
             raise ValueError(
                 f"The TRS profile declares operating procedure "
                 f"{duplicate!r} more than once"
             )
-        extra = {k: v for k, v in profile.items() if k not in _KNOWN_TRS_KEYS}
+        extra = {
+            k: v
+            for k, v in profile.items()
+            if k not in _KNOWN_TRS_KEYS and k not in read
+        }
         return cls(
             trs_id=cls._resolve_profile_id(profile, trs_id),
             name=profile.get("schema:name", ""),
@@ -516,11 +565,6 @@ class TrustedResearchSystem(TROVModel):
             limitation=limitation,
             extra_fields=extra,
         )
-
-    def statement_problems(self) -> list[str]:
-        """Return what keeps this TRS's ``trov:disclaimer`` and
-        ``trov:limitation`` from conforming; see :func:`statement_problems`."""
-        return statement_problems(self.disclaimer, self.limitation)
 
     @staticmethod
     def _resolve_profile_id(profile: dict[str, Any], trs_id: str | None) -> str:
@@ -591,7 +635,10 @@ class TrustedResearchSystem(TROVModel):
             for entry in entries
             if isinstance(entry, dict)
         ]
-        extra = {k: v for k, v in data.items() if k not in _KNOWN_TRS_KEYS}
+        statements, read = _read_statements(data)
+        extra = {
+            k: v for k, v in data.items() if k not in _KNOWN_TRS_KEYS and k not in read
+        }
         return cls(
             # Read as-is: declarations predating this rule carry a bare
             # "trs", and they must stay loadable.
@@ -603,7 +650,7 @@ class TrustedResearchSystem(TROVModel):
             procedures=procedures,
             unreadable_procedures=[e for e in entries if not isinstance(e, dict)],
             # Read as written; save() reports a value that is not a string.
-            disclaimer=data.get("trov:disclaimer"),
-            limitation=data.get("trov:limitation"),
+            disclaimer=statements.get("trov:disclaimer"),
+            limitation=statements.get("trov:limitation"),
             extra_fields=extra,
         )

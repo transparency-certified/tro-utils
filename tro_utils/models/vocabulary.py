@@ -41,6 +41,12 @@ def as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else [value]
 
 
+def trov_keys(node: dict[str, Any], term: str) -> list[str]:
+    """Return the keys of *node* that name the TROV property *term*, a
+    ``trov:`` name, whether written that way or as a full IRI."""
+    return [key for key in node if compact_trov(key) == term]
+
+
 def reference_id(value: Any) -> str | None:
     """Return the ``@id`` of *value* if it is one reference, a node such as
     ``{"@id": "https://..."}`` with nothing else in it, and ``None``

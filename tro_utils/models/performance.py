@@ -6,7 +6,7 @@ import datetime
 from dataclasses import dataclass, field
 from typing import Any
 
-from .vocabulary import as_list, compact_trov, reference_id, single_type
+from .vocabulary import as_list, reference_id, single_type, trov_keys
 from ._base import TROVModel, ensure_aware
 
 
@@ -192,7 +192,7 @@ class TrustedResearchPerformance(TROVModel):
         def _single(term: str) -> tuple[str | None, Any]:
             """Return the one key naming *term*, however it is written, and
             its value; ``(None, None)`` if there is none, or several."""
-            keys = [k for k in data if compact_trov(k) == term]
+            keys = trov_keys(data, term)
             return (keys[0], data[keys[0]]) if len(keys) == 1 else (None, None)
 
         procedure_key, procedure = _single("trov:procedure")

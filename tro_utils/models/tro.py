@@ -29,6 +29,7 @@ from .performance import (
 from .trs import (
     TrustedResearchSystem,
     duplicate_procedure_id,
+    statement_problem,
     iri_prefix,
     validate_capability_id,
     validate_trs_id,
@@ -39,6 +40,7 @@ from .vocabulary import (
     TROV_VOCABULARY_VERSION,
     compact_trov,
     is_trov_term,
+    trov_keys,
     validate_trov_types,
 )
 
@@ -247,8 +249,9 @@ class TransparentResearchObject(TROVModel):
                 not define for it, if an operating procedure does not
                 conform or a performance's ``trov:procedure`` names none of
                 the TRS's, if the TRS's ``trov:disclaimer`` or
-                ``trov:limitation`` is not strings, if the extra context rebinds a reserved prefix, or
-                the creator claims the TRS ``@id`` for another agent.  See
+                ``trov:limitation`` does not conform, if the extra context
+                rebinds a reserved prefix, or the creator claims the TRS
+                ``@id`` for another agent.  See
                 :func:`~tro_utils.models.trs.validate_trs_id` and
                 :func:`~tro_utils.models.trs.validate_capability_id`.
         """
@@ -650,13 +653,27 @@ class TransparentResearchObject(TROVModel):
         profile is checked when it loads.
 
         Raises:
-            ValueError: If either is not a string, or limitations not an
-                array of strings.  See
-                :meth:`~tro_utils.models.trs.TrustedResearchSystem.statement_problems`.
+            ValueError: Naming every problem with either; see
+                :func:`~tro_utils.models.trs.statement_problem`.
         """
-        problems = self.trs.statement_problems()
-        if problems:
-            raise ValueError(f"TRS {problems[0]}")
+        typed = {
+            "trov:disclaimer": self.trs.disclaimer,
+            "trov:limitation": self.trs.limitation,
+        }
+        for term, value in typed.items():
+            # Left in extra_fields by from_jsonld: given both as a trov:
+            # name and in full.
+            keys = trov_keys(self.trs.extra_fields, term)
+            if keys and (value is not None or len(keys) > 1):
+                raise ValueError(f"TRS {term} is given more than once: {keys}")
+            if keys:
+                raise ValueError(
+                    f"TRS {term} is in extra_fields; set "
+                    f"TrustedResearchSystem.{term[len('trov:'):]} instead"
+                )
+        problem = statement_problem(self.trs.disclaimer, self.trs.limitation)
+        if problem is not None:
+            raise ValueError(f"TRS {problem}")
 
     def _validate_procedures(self) -> None:
         """Check the TRS's operating procedures, and each performance's
@@ -694,7 +711,7 @@ class TransparentResearchObject(TROVModel):
             for term, value in typed.items():
                 # Left in extra_attributes by from_jsonld: malformed, or
                 # given both as a trov: name and in full.
-                keys = [k for k in extra if compact_trov(k) == term]
+                keys = trov_keys(extra, term)
                 if not keys:
                     continue
                 if value is not None or len(keys) > 1:
