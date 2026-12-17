@@ -507,6 +507,22 @@ class TestCLI:
         assert f"  - Procedure: {RUN}\n" in result.output
         assert "  - Command: make all\n" in result.output
 
+    def test_list_verbose_omits_malformed_ones(self, declaration):
+        self._add(declaration, "--procedure", RUN, "--command", "make all")
+        data = json.loads(declaration.read_text())
+        perf = data["@graph"][0]["trov:hasPerformance"][0]
+        perf["trov:procedure"] = {"@id": [RUN, DOCS]}
+        perf["trov:command"] = ["make", "all"]
+        declaration.write_text(json.dumps(data))
+
+        result = CliRunner().invoke(
+            cli, ["--declaration", str(declaration), "performance", "list", "-v"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "Procedure" not in result.output
+        assert "Command" not in result.output
+
     def test_list_verbose_omits_absent_ones(self, declaration):
         self._add(declaration)
 
@@ -749,6 +765,13 @@ class TestReportFilters:
             ("echo `date`", "`` echo `date` ``"),
             ("echo ``x`` | y", "``` echo ``x`` \\| y ```"),
             ("`", "`` ` ``"),
+            (" make ", "`  make  `"),
+            (" make", "` make`"),
+            ("   ", "`   `"),
+            (
+                "grep 'a\\|b' <x> | y",
+                "<code>grep \\'a\\\\&#124;b\\' \\<x\\> &#124; y</code>",
+            ),
         ],
     )
     def test_code_span(self, text, expected):

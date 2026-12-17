@@ -13,7 +13,7 @@ from .models.arrangement import ArtifactArrangement
 from .models.composition import ArtifactComposition
 from .models.hashing import DEFAULT_ALGORITHMS, SUPPORTED_ALGORITHMS, Hasher, is_keyed
 from .models.tro import validate_extra_context
-from .models.vocabulary import compact_trov
+from .models.vocabulary import compact_trov, reference_id
 from .replication_package import ReplicationPackage
 from .tro_utils import TRO, normalize_fingerprint
 
@@ -1053,12 +1053,11 @@ def list_performance(ctx, verbose):
             continue
         print(f"  - Started: {p.get('trov:startedAtTime', 'n/a')}")
         print(f"  - Ended: {p.get('trov:endedAtTime', 'n/a')}")
-        if "trov:procedure" in p:
-            procedure = p["trov:procedure"]
-            if isinstance(procedure, dict):
-                procedure = procedure.get("@id")
+        # As the model reads them: one that is malformed is not shown.
+        procedure = reference_id(p.get("trov:procedure"))
+        if procedure is not None:
             print(f"  - Procedure: {procedure}")
-        if "trov:command" in p:
+        if isinstance(p.get("trov:command"), str):
             print(f"  - Command: {p['trov:command']}")
         for label, key in (
             ("Accessed", "trov:accessedArrangement"),

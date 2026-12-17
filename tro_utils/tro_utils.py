@@ -102,14 +102,25 @@ def _code_span(value):
     """Return *value* as a code span in a table cell.
 
     The ``code`` filter in report templates.  The span is fenced by a
-    backtick run longer than any in *value*, so none of them ends it.
+    backtick run longer than any in *value*, so none of them ends it, and
+    padded when CommonMark would otherwise strip a space from each end.
+
+    A backslash before a ``|``, as in ``grep 'a\\|b'``, cannot be written
+    in a code span every GFM renderer reads alike: some take the escaped
+    ``\\\\|`` as a backslash and then the end of the cell.  Such text is
+    written as an HTML ``<code>`` element instead, its pipes as ``&#124;``.
     """
+    if re.search(r"\\\|", str(value)):
+        code = _MARKDOWN_PUNCTUATION.sub(
+            lambda m: "&#124;" if m[1] == "|" else "\\" + m[1], _one_line(value)
+        )
+        return f"<code>{code}</code>"
     text = _table_cell(value)
     longest = max(map(len, re.findall("`+", text)), default=0)
-    if not longest:
-        return f"`{text}`"
     fence = "`" * (longest + 1)
-    return f"{fence} {text} {fence}"
+    if longest or (text[:1] == text[-1:] == " " and text.strip()):
+        return f"{fence} {text} {fence}"
+    return f"{fence}{text}{fence}"
 
 
 def _link_target(value):
