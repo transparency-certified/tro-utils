@@ -6,7 +6,7 @@ import datetime
 from dataclasses import dataclass, field
 from typing import Any
 
-from .vocabulary import compact_trov, single_type
+from .vocabulary import as_list, compact_trov, reference_id, single_type
 from ._base import TROVModel, ensure_aware
 
 
@@ -175,11 +175,7 @@ class TrustedResearchPerformance(TROVModel):
         ]
 
         def _parse_refs(value: Any) -> list[ArrangementBinding]:
-            if value is None:
-                return []
-            if isinstance(value, list):
-                return [ArrangementBinding.from_jsonld(item) for item in value]
-            return [ArrangementBinding.from_jsonld(value)]
+            return [ArrangementBinding.from_jsonld(item) for item in as_list(value)]
 
         known_keys = {
             "@id",
@@ -200,11 +196,9 @@ class TrustedResearchPerformance(TROVModel):
             return (keys[0], data[keys[0]]) if len(keys) == 1 else (None, None)
 
         procedure_key, procedure = _single("trov:procedure")
-        procedure_id = None
-        if isinstance(procedure, dict) and set(procedure) == {"@id"}:
-            if isinstance(procedure["@id"], str):
-                procedure_id = procedure["@id"]
-                known_keys.add(procedure_key)
+        procedure_id = reference_id(procedure)
+        if procedure_id is not None:
+            known_keys.add(procedure_key)
         command_key, command = _single("trov:command")
         if isinstance(command, str):
             known_keys.add(command_key)

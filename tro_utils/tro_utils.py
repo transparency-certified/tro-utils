@@ -56,14 +56,15 @@ def _literal_text(item):
 
 def _literal_texts(value):
     """Return the text of each value of a property that may hold one value
-    or an array of them; see :func:`_literal_text`."""
-    return [_literal_text(item) for item in as_list(value)]
+    or an array of them, leaving out blank ones; see :func:`_literal_text`."""
+    texts = (_literal_text(item) for item in as_list(value))
+    return [text for text in texts if text.strip()]
 
 
 def _label(value):
     """Return the text of an ``rdfs:label`` or ``rdfs:comment``, its values
-    joined, or ``None`` if it has none or only empty ones."""
-    return "; ".join(text for text in _literal_texts(value) if text) or None
+    joined, or ``None`` if it has none or only blank ones."""
+    return "; ".join(_literal_texts(value)) or None
 
 
 # Every ASCII punctuation character may be backslash-escaped in CommonMark,
@@ -71,14 +72,67 @@ def _label(value):
 _MARKDOWN_PUNCTUATION = re.compile(r"""([!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])""")
 
 
+def _one_line(text):
+    """Return *text* with its lines joined by spaces."""
+    return " ".join(str(text).splitlines())
+
+
+def _table_cell(value):
+    """Return *value* as text for a table cell: one line, ``|`` escaped.
+
+    The ``cell`` filter in report templates.  GFM splits a row on ``|``
+    before reading anything else, even inside a code span, so this applies
+    to text in every cell.
+    """
+    return _one_line(value).replace("|", "\\|")
+
+
 def _markdown_text(value):
     """Return *value* as Markdown that shows it as written, on one line.
 
-    Used as the ``md`` filter in report templates for text the TRS supplies,
-    which must not become a heading, a list, a link or HTML.
+    The ``md`` filter in report templates, for text the TRS supplies, which
+    must not become a heading, a list, a link, a code block or HTML.
     """
-    text = _MARKDOWN_PUNCTUATION.sub(r"\\\1", str(value))
-    return " ".join(text.splitlines())
+    lines = (line.strip() for line in str(value).splitlines())
+    text = " ".join(line for line in lines if line)
+    return _MARKDOWN_PUNCTUATION.sub(r"\\\1", text)
+
+
+def _code_span(value):
+    """Return *value* as a code span in a table cell.
+
+    The ``code`` filter in report templates.  The span is fenced by a
+    backtick run longer than any in *value*, so none of them ends it.
+    """
+    text = _table_cell(value)
+    longest = max(map(len, re.findall("`+", text)), default=0)
+    if not longest:
+        return f"`{text}`"
+    fence = "`" * (longest + 1)
+    return f"{fence} {text} {fence}"
+
+
+def _link_target(value):
+    """Return *value* for a link destination in angle brackets, ``<...>``,
+    in a table cell.
+
+    The ``link_target`` filter in report templates.
+    """
+    escaped = re.sub(r"([\\<>])", r"\\\1", str(value))
+    return _table_cell(escaped)
+
+
+def _report_environment():
+    """Return the Jinja environment report templates are rendered in, with
+    the ``cell``, ``code``, ``link_target`` and ``md`` filters."""
+    env = Environment()
+    env.filters.update(
+        cell=_table_cell,
+        code=_code_span,
+        link_target=_link_target,
+        md=_markdown_text,
+    )
+    return env
 
 
 def _kill_gpg_agent(gnupghome):
@@ -827,12 +881,22 @@ class TRO:
                 else:
                     arrangements[keys[n]]["artifacts"][location]["status"] = "Created"
 
-        # A performance's procedure is shown by its label, when it has one.
-        # Ids are read unchecked, so one that is not a string is skipped.
-        procedure_names = {
-            procedure.procedure_id: _label(procedure.label)
+        procedures = [
+            {
+                "id": procedure.procedure_id,
+                "label": _label(procedure.label),
+                "comment": _label(procedure.comment),
+                "see_also": procedure.see_also_id,
+            }
             for procedure in self._model.trs.procedures
-            if isinstance(procedure.procedure_id, str) and _label(procedure.label)
+        ]
+        # A performance's procedure is shown by its label, when it has one.
+        # Procedure ids are read unchecked, so one that is not a string is
+        # skipped.
+        procedure_names = {
+            procedure["id"]: procedure["label"]
+            for procedure in procedures
+            if isinstance(procedure["id"], str) and procedure["label"]
         }
 
         data = {
@@ -856,10 +920,8 @@ class TRO:
                         for ref in perf.contributed_to_arrangements
                     ],
                     "description": perf.comment,
-                    "procedure": (
-                        procedure_names.get(perf.procedure_id, perf.procedure_id)
-                        if isinstance(perf.procedure_id, str)
-                        else perf.procedure_id
+                    "procedure": procedure_names.get(
+                        perf.procedure_id, perf.procedure_id
                     ),
                     "command": perf.command,
                 }
@@ -870,15 +932,7 @@ class TRO:
                 {"type": compact_trov(cap.capability_type), "id": cap.capability_id}
                 for cap in self._model.trs.capabilities
             ],
-            "procedures": [
-                {
-                    "id": procedure.procedure_id,
-                    "label": _label(procedure.label),
-                    "comment": _label(procedure.comment),
-                    "see_also": procedure.see_also_id,
-                }
-                for procedure in self._model.trs.procedures
-            ],
+            "procedures": procedures,
             # TROV terms the TRACE Specification does not describe yet, so
             # their form is not checked; any value is shown as text.
             "disclaimer": _literal_texts(
@@ -897,9 +951,7 @@ class TRO:
         }
 
         with open(template) as file_:
-            env = Environment()
-            env.filters["md"] = _markdown_text
-            template = env.from_string(file_.read())
+            template = _report_environment().from_string(file_.read())
 
         with open(report, "w") as fh:
             fh.write(template.render(tro=data))

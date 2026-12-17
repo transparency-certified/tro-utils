@@ -11,12 +11,20 @@ import tro_utils
 from tro_utils.cli import cli
 from tro_utils.models import TransparentResearchObject, TrustedResearchSystem
 from tro_utils.models.trs import OperatingProcedure
-from tro_utils.tro_utils import TRO
+from tro_utils.tro_utils import (
+    TRO,
+    _code_span,
+    _link_target,
+    _markdown_text,
+    _table_cell,
+)
 
 TRS_ID = "https://trs.example.org/"
 TROV = "https://w3id.org/trace/trov/0.2#"
 RUN = "https://trs.example.org/isolated-container-run"
 DOCS = "https://docs.example.org/procedures/container-run"
+# RUN as the report shows it, every punctuation character escaped.
+RUN_MD = "https\\:\\/\\/trs\\.example\\.org\\/isolated\\-container\\-run"
 UTC = datetime.timezone.utc
 START = datetime.datetime(2024, 1, 1, 10, 0, tzinfo=UTC)
 END = datetime.datetime(2024, 1, 1, 11, 0, tzinfo=UTC)
@@ -524,7 +532,7 @@ class TestReport:
         report = self._report(tmp_path, declaration)
 
         assert "### Operating Procedures" in report
-        assert f"| [Isolated container run](<{DOCS}>) | {RUN} | Runs the" in report
+        assert f"| [Isolated container run](<{DOCS}>) | {RUN_MD} | Runs the" in report
         assert "### Disclaimer\n\nThe TRS does not claim" in report
         assert "- GPU access is not recorded\n- Clock is not isolated" in report
 
@@ -605,7 +613,7 @@ class TestReport:
         report = self._report(tmp_path, tmp_path / "tro.jsonld")
 
         assert (
-            f"| [Run \\[isolated\\] \\| fast](<{DOCS}>) | {RUN} "
+            f"| [Run \\[isolated\\] \\| fast](<{DOCS}>) | {RUN_MD} "
             f"| Line one line \\| two |" in report
         )
         assert "| Run \\[isolated\\] \\| fast | `` echo `date` \\| wc `` |" in report
@@ -674,7 +682,7 @@ class TestReport:
 
         report = self._report(tmp_path, tmp_path / "tro.jsonld")
 
-        assert f"| Run | {RUN} | In a box |" in report
+        assert f"| Run | {RUN_MD} | In a box |" in report
         assert "@value" not in report
 
     def test_empty_label_shows_the_id(self, tmp_path):
@@ -685,10 +693,7 @@ class TestReport:
         report = self._report(tmp_path, tmp_path / "tro.jsonld")
 
         assert "| Procedure |" in report
-        assert (
-            "| https\\:\\/\\/trs\\.example\\.org\\/isolated\\-container\\-run |"
-            in report
-        )
+        assert f"| {RUN_MD} |" in report
 
     def test_unhashable_ids_do_not_crash(self, tmp_path):
         tro = self._declared(tmp_path, {"@id": RUN})
@@ -706,3 +711,70 @@ class TestReport:
         report = self._report(tmp_path, tmp_path / "tro.jsonld")
 
         assert "### Operating Procedures" in report
+
+    def test_trs_text_is_shown_as_written(self, tmp_path):
+        tro = self._declared(
+            tmp_path,
+            {"@id": "ex:*emph*<b>x</b>"},
+            **{
+                "trov:disclaimer": "    Indented. Note!",
+                "trov:limitation": ["\tTabbed", "", "   "],
+            },
+        )
+        tro.save()
+
+        report = self._report(tmp_path, tmp_path / "tro.jsonld")
+
+        assert "| ex\\:\\*emph\\*\\<b\\>x\\<\\/b\\> |" in report
+        assert "### Disclaimer\n\nIndented\\. Note\\!\n" in report
+        assert "### Limitations\n\n- Tabbed\n\n" in report
+
+    def test_blank_disclaimer_has_no_section(self, tmp_path):
+        tro = self._declared(
+            tmp_path, {"@id": RUN}, **{"trov:disclaimer": "", "trov:limitation": [""]}
+        )
+        tro.save()
+
+        report = self._report(tmp_path, tmp_path / "tro.jsonld")
+
+        assert "Disclaimer" not in report
+        assert "Limitations" not in report
+
+
+class TestReportFilters:
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            ("make all", "`make all`"),
+            ("echo `date`", "`` echo `date` ``"),
+            ("echo ``x`` | y", "``` echo ``x`` \\| y ```"),
+            ("`", "`` ` ``"),
+        ],
+    )
+    def test_code_span(self, text, expected):
+        assert _code_span(text) == expected
+
+    def test_code_span_is_linear(self):
+        text = "x" * 200_000 + "`" * 3
+        assert _code_span(text).startswith("```` ")
+
+    def test_table_cell(self):
+        assert _table_cell("a | b\r\nc\nd") == "a \\| b c d"
+
+    def test_link_target(self):
+        assert _link_target("https://x.org/a>b<c\\d|e") == (
+            "https://x.org/a\\>b\\<c\\\\d\\|e"
+        )
+
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            ("Plain words", "Plain words"),
+            ("# Heading", "\\# Heading"),
+            ("    code?\n  - item", "code\\? \\- item"),
+            ("<b>&amp;</b>", "\\<b\\>\\&amp\\;\\<\\/b\\>"),
+            ("a\\b", "a\\\\b"),
+        ],
+    )
+    def test_markdown_text(self, text, expected):
+        assert _markdown_text(text) == expected

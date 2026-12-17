@@ -11,6 +11,7 @@ from .vocabulary import (
     as_list,
     compact_trov,
     is_trov_term,
+    reference_id,
     single_type,
     validate_trov_types,
 )
@@ -242,11 +243,7 @@ class OperatingProcedure(TROVModel):
     def see_also_id(self) -> str | None:
         """The ``@id`` ``rdfs:seeAlso`` refers to, or ``None`` if it is not
         one reference."""
-        see_also = self.see_also
-        if isinstance(see_also, dict) and set(see_also) == {"@id"}:
-            if isinstance(see_also["@id"], str):
-                return see_also["@id"]
-        return None
+        return reference_id(self.see_also)
 
     def validate(self) -> None:
         """Raise if this procedure does not conform; see :meth:`problems`.

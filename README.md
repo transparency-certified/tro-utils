@@ -200,7 +200,9 @@ allow:
   `trov:hasOperatingProcedure` as a vendor key now have it checked when they
   load: each procedure needs an `@id` that is an absolute IRI or a compact
   IRI not under `trov`, and not a TROV term written in full, and an `@type`,
-  if given, of `trov:OperatingProcedure`; no two may share an `@id`. A
+  if given, of `trov:OperatingProcedure`; no two may share an `@id`.
+  `rdfs:label` and `rdfs:comment` are each at most one plain string, and
+  `rdfs:seeAlso` at most one `{"@id": ...}` reference. A
   declaration whose procedures, or whose performance's `trov:procedure` or
   `trov:command`, break these rules — a procedure given as a bare IRI rather
   than a node, or a `trov:procedure` naming no procedure of the TRS, say —
