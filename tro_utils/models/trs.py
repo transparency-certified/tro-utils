@@ -460,7 +460,7 @@ class TRSCapability(TROVModel):
     # ------------------------------------------------------------------
 
     @classmethod
-    def from_profile_entry(cls, data: dict[str, Any]) -> "TRSCapability":
+    def from_profile_entry(cls, data: Any) -> "TRSCapability":
         """Build a capability from one ``trov:hasCapability`` profile entry.
 
         Args:
@@ -477,6 +477,10 @@ class TRSCapability(TROVModel):
         """
         from tro_utils import TROVCapability  # avoid circular at module level
 
+        if not isinstance(data, dict):
+            raise ValueError(
+                f"A TRS profile capability is a node with an @type; got {data!r}"
+            )
         capability_type = single_type(data, "TRS profile capability")
         # Checked here, not only at save(), so that a profile naming no TROV
         # capability fails before an arrangement is hashed.
@@ -534,9 +538,10 @@ class TrustedResearchSystem(TROVModel):
     public_key: str | None = None
     capabilities: list[TRSCapability] = field(default_factory=list)
     procedures: list[OperatingProcedure] = field(default_factory=list)
-    # Entries of trov:hasOperatingProcedure in a loaded declaration that are
+    # Entries of trov:hasCapability and trov:hasOperatingProcedure in a loaded declaration that are
     # not nodes -- a bare IRI, say.  Kept so that save() reports them rather
     # than dropping them unseen.
+    unreadable_capabilities: list[Any] = field(default_factory=list)
     unreadable_procedures: list[Any] = field(default_factory=list)
     # trov:disclaimer and trov:limitation, as written: what the TRS does not
     # claim, as one string, and what it does not enforce or record, an
@@ -623,7 +628,9 @@ class TrustedResearchSystem(TROVModel):
         profile is checked when it loads; see :func:`trov_fields_problem`."""
         given = {
             "trov:publicKey": self.public_key is not None,
-            "trov:hasCapability": bool(self.capabilities),
+            "trov:hasCapability": bool(
+                self.capabilities or self.unreadable_capabilities
+            ),
             "trov:hasOperatingProcedure": bool(
                 self.procedures or self.unreadable_procedures
             ),
@@ -663,15 +670,23 @@ class TrustedResearchSystem(TROVModel):
         result: dict[str, Any] = {
             "@id": self.trs_id,
             "@type": ["trov:TrustedResearchSystem", "schema:Organization"],
-            "trov:hasCapability": [cap.to_jsonld() for cap in self.capabilities],
         }
+        # Merge extra (vendor) fields first so typed fields can override
+        result.update(self.extra_fields)
+        # A null one means nothing (see _read_trov_terms), and would stand
+        # in for a property the TRS does not have.
+        for term in _TROV_FIELDS:
+            if term in result and result[term] is None:
+                del result[term]
+        result["trov:hasCapability"] = [
+            *(cap.to_jsonld() for cap in self.capabilities),
+            *self.unreadable_capabilities,
+        ]
         if self.procedures or self.unreadable_procedures:
             result["trov:hasOperatingProcedure"] = [
                 *(procedure.to_jsonld() for procedure in self.procedures),
                 *self.unreadable_procedures,
             ]
-        # Merge extra (vendor) fields first so typed fields can override
-        result.update(self.extra_fields)
         if self.name:
             result["schema:name"] = self.name
         if self.description:
@@ -695,9 +710,11 @@ class TrustedResearchSystem(TROVModel):
             :class:`TrustedResearchSystem` instance.
         """
         values, read = _read_trov_terms(data)
+        capability_entries = as_list(values.get("trov:hasCapability"))
         capabilities = [
             TRSCapability.from_jsonld(cap)
-            for cap in as_list(values.get("trov:hasCapability"))
+            for cap in capability_entries
+            if isinstance(cap, dict)
         ]
         entries = as_list(values.get("trov:hasOperatingProcedure"))
         procedures = [
@@ -717,6 +734,9 @@ class TrustedResearchSystem(TROVModel):
             public_key=values.get("trov:publicKey"),
             capabilities=capabilities,
             procedures=procedures,
+            unreadable_capabilities=[
+                c for c in capability_entries if not isinstance(c, dict)
+            ],
             unreadable_procedures=[e for e in entries if not isinstance(e, dict)],
             # Read as written; save() reports a value that is not a string.
             disclaimer=values.get("trov:disclaimer"),

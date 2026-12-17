@@ -271,12 +271,14 @@ class TransparentResearchObject(TROVModel):
                 :func:`~tro_utils.models.trs.validate_capability_id`.
         """
         validate_trs_id(self.trs.trs_id, "TRS @id")
+        # First: a property given twice is read as not given, and the
+        # checks below would report its absence instead.
+        self._validate_trs_fields()
         self._validate_capability_references()
         self._validate_trov_types()
         self._validate_performance_attribute_warrants()
         self._validate_attribute_warrants()
         self._validate_procedures()
-        self._validate_trs_fields()
         validate_extra_context(self.extra_context)
         self._validate_creator()
         # The signature covers the LF-terminated serialization, so keep it
@@ -292,6 +294,13 @@ class TransparentResearchObject(TROVModel):
         have to name it the same way in any document -- a relative id resolves
         against whichever document happens to contain it.
         """
+        if self.trs.unreadable_capabilities:
+            raise ValueError(
+                f"trov:hasCapability entry "
+                f"{self.trs.unreadable_capabilities[0]!r} is not a node, such as "
+                f'{{"@id": "trov:CanProvideInternetIsolation", '
+                f'"@type": "trov:CanProvideInternetIsolation"}}'
+            )
         for capability in self.trs.capabilities:
             validate_capability_id(
                 capability.capability_id,
@@ -435,8 +444,9 @@ class TransparentResearchObject(TROVModel):
             The newly created :class:`TrustedResearchPerformance`.
 
         Raises:
-            ValueError: If a referenced arrangement does not exist, if a
-                required TRS capability is missing, if *procedure* is not an
+            ValueError: If the TRS's TROV properties do not conform, if a
+                referenced arrangement does not exist, if a required TRS
+                capability is missing, if *procedure* is not an
                 operating procedure of the TRS, or if *command* is not a
                 string.
         """
@@ -445,6 +455,9 @@ class TransparentResearchObject(TROVModel):
             TROVCapability,
         )  # avoid circular at module level
 
+        # A capability or procedure given twice is read as absent; say so
+        # rather than that it is missing.
+        self._validate_trs_fields()
         if attrs is None:
             attrs = []
         if extra_attributes is None:

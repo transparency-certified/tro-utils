@@ -27,7 +27,7 @@ from .models import TransparentResearchObject
 from .models.tro import GPG_SIGNING, validate_extra_context
 from .models.agent import ORGANIZATION, Agent
 from .models.trs import TrustedResearchSystem
-from .models.vocabulary import as_list, compact_trov, trov_keys
+from .models.vocabulary import as_list, compact_trov, trov_key_problem, trov_keys
 from .trs_keys import TRSKeyList, normalize_fingerprint
 
 #: TRACE logo shown in report headers, bundled so reports don't depend on a
@@ -614,6 +614,12 @@ class TRO:
         with open(self.tro_filename, "rb") as fp:
             declaration = fp.read()
         public_key = self._model.trs.public_key
+        # A key given twice, or under another TROV version, is read as none.
+        problem = trov_key_problem(
+            self._model.trs.extra_fields, "trov:publicKey", public_key is not None
+        )
+        if problem is not None:
+            raise RuntimeError(f"The TRO's TRS {problem}")
 
         if use_embedded_key and not public_key:
             raise RuntimeError("The TRO does not embed a public key")
