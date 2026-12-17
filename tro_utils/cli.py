@@ -8,7 +8,7 @@ from click.core import ParameterSource
 from rich.console import Console
 from rich.table import Table
 
-from . import TRPAttribute, __version__
+from . import TROAttributeType, TRPAttribute, __version__
 from .models.arrangement import ArtifactArrangement
 from .models.composition import ArtifactComposition
 from .models.hashing import DEFAULT_ALGORITHMS, SUPPORTED_ALGORITHMS, Hasher, is_keyed
@@ -752,6 +752,11 @@ def performance():
     pass
 
 
+@cli.group(help="Manage TRO attributes: transparency claims about the TRO as a whole")
+def attribute():
+    pass
+
+
 @composition.command(help="Get info about current composition")
 @click.option("--verbose", "-v", is_flag=True, help="Show detailed information")
 @click.pass_context
@@ -1037,6 +1042,51 @@ def list_performance(ctx, verbose):
             print("  - Attributes:")
             for attr in attributes:
                 print(f"    - {attr['@type']}")
+
+
+@attribute.command(name="add", help="Add an attribute to the TRO")
+@click.argument("attribute_type", type=click.Choice(TROAttributeType.values))
+@click.option(
+    "--warranted-by",
+    "-w",
+    type=click.STRING,
+    required=False,
+    multiple=True,
+    help=(
+        "@id of a TRS capability or of a performance attribute that warrants "
+        "the claim. May be repeated. Default: the TRS capability that "
+        "warrants ATTRIBUTE_TYPE; trov:IdentifiesAllInputData has none."
+    ),
+)
+@click.pass_context
+def attribute_add(ctx, attribute_type, warranted_by):
+    ctx = ctx.parent.parent
+    declaration = ctx.params.get("declaration")
+    gpg_fingerprint = ctx.params.get("gpg_fingerprint")
+    gpg_passphrase = ctx.params.get("gpg_passphrase")
+    profile = ctx.params.get("profile")
+    extra_context = ctx.params.get("extra_context") or []
+    tro = TRO(
+        filepath=declaration,
+        gpg_fingerprint=gpg_fingerprint,
+        gpg_passphrase=gpg_passphrase,
+        profile=profile,
+        extra_context=extra_context or None,
+    )
+    try:
+        tro.add_attribute(attribute_type, warranted_by=list(warranted_by) or None)
+    except ValueError as err:
+        raise click.ClickException(str(err)) from err
+    tro.save()
+
+
+@attribute.command(name="list", help="List the attributes recorded for the TRO")
+@click.pass_context
+def list_attribute(ctx):
+    tro = _load_existing_tro(ctx.parent.parent.params.get("declaration"))
+    for a in tro.list_attributes():
+        warrants = ", ".join(w["@id"] for w in a["trov:warrantedBy"])
+        print(f"Attribute(id={a['@id']}): {a['@type']} (warranted by {warrants})")
 
 
 if __name__ == "__main__":

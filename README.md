@@ -26,6 +26,8 @@ It uses the `Click` library to define commands and options. Here's a summary of 
 
    - `performance`: Manages performances in the TRO. Subcommands: `add` (adds a performance to the TRO) and `list` (lists the performances recorded in the TRO; `-v` also shows start/end times, accessed and contributed arrangements with their mount paths, and performance attributes).
 
+   - `attribute`: Manages TRO attributes, transparency claims about the TRO as a whole, recorded under `trov:hasAttribute`. Subcommands: `add` (records an attribute; by default it is warranted by the TRS capability that warrants its type, and `-w` names the capabilities or performance attributes that warrant it instead) and `list` (lists the attributes with their warrants).
+
    - `sign`: Signs the TRO. This records the public half of the signing key as `trov:publicKey` and the signing mechanism as `trov:signingMechanism` (`trov:GPGSigning`) in the declaration, saves the declaration, and then produces the signature and the RFC 3161 timestamp over it.
 
    - `report`: Generates a report of the TRO.
@@ -166,7 +168,8 @@ allow:
   `trov:InputDataPersistedAfterRun`, `trov:OutputDataIncludedInTROPackage`,
   `trov:CodeIncludedInTROPackage`) describe the TRO as a whole, and TROV does
   not allow them on a performance; tro-checks reports a declaration carrying
-  one. tro-utils does not yet record TRO attributes under `trov:hasAttribute`.
+  one. Record them with the new `attribute add`, which puts them under
+  `trov:hasAttribute`.
   `trov:RequiredInputDataExistsBeforeRun` and `trov:InternetAccessDetection`
   are gone, as no version of TROV defines them.
 - **`--extra-context` cannot rebind `rdf`, `rdfs`, `trov` or `schema`.**
@@ -185,6 +188,11 @@ allow:
     which move to the new `TROAttributeType` alongside `IDENTIFIES_ALL_INPUT`
     (`trov:IdentifiesAllInputData`). See
     [Enums](https://tro-utils.readthedocs.io/en/latest/usage.html#enums).
+  - `TROAttribute.warranted_by_id` is now `warranted_by_ids`, a list, as
+    TROV allows a TRO attribute several warrants. A declaration with an array
+    of warrants, which earlier releases could not load, now loads.
+  - `TransparentResearchObject.add_attribute` and `TRO.add_attribute` record
+    a TRO attribute, and `TRO.list_attributes` lists them.
 
 ## Upgrading to 0.7.0
 

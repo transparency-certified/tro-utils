@@ -55,6 +55,20 @@ A Trusted Research Performance (TRP) captures the execution of a process in the 
 {%- endfor %}
 
 
+{%- if tro["attributes"] %}
+
+## TRO Attributes
+
+Transparency claims about the TRO as a whole, each warranted by capabilities of the TRS or by attributes of its performances.
+
+| Attribute | Warranted by |
+| --------- | ------------ |
+{%- for attribute in tro["attributes"] %}
+| {{ attribute["type"] }} | {{ attribute["warranted_by"] | join(", ") }} |
+{%- endfor %}
+{%- endif %}
+
+
 ## Arrangements
 
 Arrangements define how artifacts, typically files, are organized before and after each TRP. Artifacts are defined by their location and a checksum of their contents. Artifacts may be local or remote, defined by an URI. They may be included or excluded from the associated archive.

@@ -26,7 +26,12 @@ from .performance import (
     PerformanceAttribute,
     TrustedResearchPerformance,
 )
-from .trs import TrustedResearchSystem, validate_capability_id, validate_trs_id
+from .trs import (
+    TRSCapability,
+    TrustedResearchSystem,
+    validate_capability_id,
+    validate_trs_id,
+)
 from .tsa import TimeStampingAuthority
 from .vocabulary import (
     TROV_NAMESPACE,
@@ -69,6 +74,12 @@ def validate_extra_context(extra_context: dict[str, Any]) -> None:
                 f"The {prefix!r} prefix is reserved for "
                 f"{_JSONLD_CONTEXT[prefix]!r} and cannot be mapped to {uri!r}"
             )
+
+
+def _types_of(capability: TRSCapability) -> list[str]:
+    """Return the types of *capability* as a list, however many it has."""
+    types = capability.capability_type
+    return types if isinstance(types, list) else [types]
 
 
 def _parse_creator(raw: Any) -> Agent | None:
@@ -426,8 +437,7 @@ class TransparentResearchObject(TROVModel):
         # them.
         trs_caps: dict[str, str] = {}
         for cap in self.trs.capabilities:
-            types = cap.capability_type
-            for capability_type in types if isinstance(types, list) else [types]:
+            for capability_type in _types_of(cap):
                 trs_caps.setdefault(capability_type, cap.capability_id)
 
         performance_id = f"trp/{len(self.performances)}"
@@ -498,6 +508,107 @@ class TransparentResearchObject(TROVModel):
 
         self.performances.append(trp)
         return trp
+
+    def add_attribute(
+        self,
+        attr: Any,
+        warranted_by: str | list[str] | None = None,
+    ) -> TROAttribute:
+        """Record a transparency claim about the TRO as a whole.
+
+        TROV warrants a TRO attribute by capabilities of the TRS, directly or
+        through attributes of the TRO's performances.  Each TRO attribute type
+        but ``trov:IdentifiesAllInputData`` has a capability that warrants it
+        (see :class:`~tro_utils.TROAttributeType`); that one is warranted by
+        performance attributes only.
+
+        Args:
+            attr: A :class:`~tro_utils.TROAttributeType` member, or its value.
+            warranted_by: The ``@id`` of each TRS capability or performance
+                attribute of this TRO that warrants the claim.  By default,
+                the TRS capability that warrants *attr*; there is no default
+                for ``trov:IdentifiesAllInputData``.
+
+        Returns:
+            The newly created :class:`TROAttribute`.
+
+        Raises:
+            ValueError: If *attr* is not a TRO attribute type, if a warrant is
+                neither a capability of the TRS nor a performance attribute of
+                this TRO, if a capability warrant is not of the type that
+                warrants *attr*, or if no warrant is given or found.
+        """
+        from tro_utils import TROAttributeType, TROVCapability
+
+        value = attr.value if isinstance(attr, Enum) else attr
+        if value not in TROAttributeType:
+            raise ValueError(
+                f"{value!r} is not a TRO attribute type; TROV defines "
+                f"{', '.join(TROAttributeType.values)}"
+            )
+        attr = TROAttributeType(value)
+        try:
+            warranting = TROVCapability.translate(attr).value
+        except ValueError:
+            # trov:IdentifiesAllInputData: warranted by performance attributes.
+            warranting = None
+
+        capabilities = {
+            cap.capability_id: _types_of(cap) for cap in self.trs.capabilities
+        }
+        performance_attributes = {
+            pattr.attribute_id
+            for perf in self.performances
+            for pattr in perf.attributes
+        }
+
+        if warranted_by is None:
+            if warranting is None:
+                raise ValueError(
+                    f"{value!r} is warranted by attributes of the TRO's "
+                    f"performances; name them. Recorded: "
+                    f"{sorted(performance_attributes)}"
+                )
+            warranted_by = [
+                cap_id for cap_id, types in capabilities.items() if warranting in types
+            ][:1]
+            if not warranted_by:
+                raise ValueError(
+                    f"Capability {warranting!r} required for attribute "
+                    f"{value!r} but not present in TRS capabilities: "
+                    f"{sorted(capabilities)}"
+                )
+        elif isinstance(warranted_by, str):
+            warranted_by = [warranted_by]
+        if not warranted_by:
+            raise ValueError(f"{value!r} needs at least one warrant")
+
+        for warrant in warranted_by:
+            if warrant in performance_attributes:
+                continue
+            if warrant not in capabilities:
+                raise ValueError(
+                    f"{warrant!r} is neither a capability of the TRS nor a "
+                    f"performance attribute of this TRO"
+                )
+            if warranting is None:
+                raise ValueError(
+                    f"{value!r} is warranted by performance attributes, not "
+                    f"by the capability {warrant!r}"
+                )
+            if warranting not in capabilities[warrant]:
+                raise ValueError(
+                    f"{warrant!r} is not a {warranting!r} capability, which "
+                    f"is what warrants {value!r}"
+                )
+
+        attribute = TROAttribute(
+            attribute_id=f"tro/attribute/{len(self.attributes)}",
+            attribute_type=attr.value,
+            warranted_by_ids=list(warranted_by),
+        )
+        self.attributes.append(attribute)
+        return attribute
 
     # ------------------------------------------------------------------
     # JSON-LD serialisation

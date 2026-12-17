@@ -227,6 +227,19 @@ class TRO:
             performances.append(data)
         return performances
 
+    def list_attributes(self):
+        """Return the TRO attributes as JSON-LD dicts, in insertion order.
+
+        Unlike the serialised declaration, ``trov:warrantedBy`` is always a
+        list, so callers need not special-case a single warrant.
+        """
+        attributes = []
+        for attr in self._model.attributes:
+            data = attr.to_jsonld()
+            data["trov:warrantedBy"] = [{"@id": w} for w in attr.warranted_by_ids]
+            attributes.append(data)
+        return attributes
+
     def _find_arrangement(self, arrangement_id):
         arrangement = next(
             (a for a in self._model.arrangements if a.arrangement_id == arrangement_id),
@@ -699,6 +712,17 @@ class TRO:
         )
 
     # ------------------------------------------------------------------
+    # TRO attribute recording
+    # ------------------------------------------------------------------
+
+    def add_attribute(self, attr, warranted_by=None):
+        """Record a transparency claim about the TRO as a whole.
+
+        See :meth:`~tro_utils.models.TransparentResearchObject.add_attribute`.
+        """
+        return self._model.add_attribute(attr, warranted_by=warranted_by)
+
+    # ------------------------------------------------------------------
     # Report generation
     # ------------------------------------------------------------------
 
@@ -784,6 +808,10 @@ class TRO:
                 for perf in self._model.performances
             ],
             "arrangements": arrangements,
+            "attributes": [
+                {"type": attr.attribute_type, "warranted_by": attr.warranted_by_ids}
+                for attr in self._model.attributes
+            ],
         }
 
         with open(template) as file_:
