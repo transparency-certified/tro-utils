@@ -187,6 +187,18 @@ allow:
   A key that would change what the capability is, or say something about
   another node, is refused instead: a JSON-LD keyword such as `@context`,
   `rdf:type`, or a TROV term.
+- **The same goes for the other keys of the TRS, its operating procedures
+  and its `trov:customTerm` entries.** A profile giving one of them a JSON-LD
+  keyword, `rdf:type`, or a TROV term tro-utils does not read there is
+  refused when it loads; a declaration with one loads but cannot be saved. A
+  custom term may still give an `@type` that is not a TROV class, such as
+  `rdfs:Class`. This refuses profiles that still use the names written
+  before 0.5.0, which TROV never defined and tro-checks reports
+  (`trov-terms-known`): rename `trov:name`, `trov:description`,
+  `trov:owner`, `trov:contact` and `trov:url` to `schema:name`,
+  `schema:description`, `schema:owner`, `schema:email` and `schema:url`. A
+  profile with no `@id` no longer falls back to its `trov:url`. Reports on
+  declarations written with those names still show them.
 - **A capability or performance attribute of a type of the TRS's own needs
   that type declared under the TRS's `trov:customTerm`**, as the TRACE
   Specification requires: `{"@id": "mytrs:CanProvideAuditLogging",
@@ -314,6 +326,10 @@ allow:
   - `TRSCapability` gains `extra_fields`, holding a capability's keys other
     than `@id` and `@type`.
     `TRSCapability.extra_fields_problem()` reports the keys it cannot carry.
+  - `TrustedResearchSystem.extra_fields_problem()` does the same for the
+    TRS, and `refused_extra_keys` in `tro_utils.models.trs` is the rule all
+    four share. An `OperatingProcedure` or `CustomTerm` reports such keys
+    through `problems()`.
 
 ## Upgrading to 0.7.0
 

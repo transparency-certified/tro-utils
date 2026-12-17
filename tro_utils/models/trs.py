@@ -32,6 +32,25 @@ _KNOWN_TRS_KEYS = {
 # rdf:type in full: a key that is a second way to give a node a type.
 _RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
 
+
+def refused_extra_keys(extra_fields: dict[str, Any], allowed: tuple = ()) -> list[str]:
+    """Return the keys of *extra_fields* a node may not carry beside its
+    typed fields, other than those in *allowed*.
+
+    They are written into the declaration unchecked, so none may say
+    anything about the node's identity or type, or about any other node: a
+    JSON-LD keyword such as ``@context`` or ``@reverse``, ``rdf:type``,
+    which would give the node a second type, and a TROV term, whose meaning
+    tro-utils would not read from there.
+    """
+    return [
+        key
+        for key in extra_fields
+        if key not in allowed
+        and (key.startswith("@") or key in ("rdf:type", _RDF_TYPE) or is_trov_term(key))
+    ]
+
+
 # The TROV properties of a TRS, by their trov: names, and the typed field
 # each is held in.  They are read under their trov: names or in full; see
 # _read_trov_terms().
@@ -362,6 +381,48 @@ def trov_fields_problem(
     return "; ".join(problems) or None
 
 
+# What profiles written before 0.5.0 gave the TRS under trov: names, which
+# TROV never defined, and the schema.org property each stood for.
+_LEGACY_TRS_KEYS = {
+    "trov:name": "schema:name",
+    "trov:description": "schema:description",
+    "trov:owner": "schema:owner",
+    "trov:contact": "schema:email",
+    "trov:url": "schema:url",
+}
+
+
+def extra_fields_problem(extra: dict[str, Any]) -> str | None:
+    """Return what is wrong with the keys of a TRS outside its typed fields,
+    or ``None``.
+
+    None may be one :func:`refused_extra_keys` refuses.  A key naming one of
+    the TRS's own TROV properties is left to :func:`trov_fields_problem`,
+    which says what is wrong with it; any other TROV term is one TROV does
+    not define for a TRS -- ``trov:url`` or ``trov:owner``, say, which
+    releases before 0.5.0 wrote for schema.org properties.
+    """
+    refused = [
+        key
+        for key in refused_extra_keys(extra)
+        if not any(trov_keys({key: extra[key]}, term) for term in _TROV_FIELDS)
+    ]
+    if not refused:
+        return None
+    renames = [
+        f"{key} -> {_LEGACY_TRS_KEYS[key]}"
+        for key in refused
+        if key in _LEGACY_TRS_KEYS
+    ]
+    hint = f" Rename {', '.join(renames)}." if renames else ""
+    return (
+        f"has keys it cannot carry: {refused}. Other keys may describe the "
+        f"TRS, but not be a JSON-LD keyword, rdf:type or a TROV term TROV "
+        f"does not define for a TRS; describe it with schema.org terms."
+        f"{hint}"
+    )
+
+
 def statement_problem(disclaimer: Any, limitation: Any) -> str | None:
     """Return what keeps a TRS's ``trov:disclaimer`` and ``trov:limitation``
     from conforming, or ``None`` if both do.
@@ -437,6 +498,7 @@ class OperatingProcedure(TROVModel):
         Its ``@id`` must be an absolute or compact IRI, its ``@type``
         ``trov:OperatingProcedure``, ``rdfs:label`` and ``rdfs:comment``
         at most one string each, and ``rdfs:seeAlso`` at most one reference.
+        No other key may be one :func:`refused_extra_keys` refuses.
         """
         problems = []
         try:
@@ -458,6 +520,13 @@ class OperatingProcedure(TROVModel):
                 f"rdfs:seeAlso must be one reference, such as "
                 f'{{"@id": "https://docs.example.org/procedure"}}; '
                 f"got {self.see_also!r}"
+            )
+        refused = refused_extra_keys(self.extra_fields)
+        if refused:
+            problems.append(
+                f"has keys it cannot carry: {refused}; other keys may describe "
+                f"the procedure, but not be a JSON-LD keyword, rdf:type or a "
+                f"TROV term"
             )
         return problems
 
@@ -570,7 +639,9 @@ class CustomTerm(TROVModel):
         namespace, and ``rdfs:subClassOf`` one reference to
         ``trov:TRSCapabilityType`` or ``trov:TRPAttributeType``, as
         tro-checks requires (``custom-terms-not-trov``,
-        ``custom-term-superclasses-extensible``).
+        ``custom-term-superclasses-extensible``).  No other key may be one
+        :func:`refused_extra_keys` refuses, but ``@type``, which may name
+        any class but a TROV one.
         """
         problems = []
         if not is_conforming_trs_owned_id(self.term_id):
@@ -585,6 +656,17 @@ class CustomTerm(TROVModel):
                 f"{CUSTOM_CAPABILITY_TYPE!r} or "
                 f"{CUSTOM_PERFORMANCE_ATTRIBUTE_TYPE!r}, such as "
                 f'{{"@id": "{CUSTOM_CAPABILITY_TYPE}"}}; got {self.subclass_of!r}'
+            )
+        # A custom term is a class, and may say so with @type, e.g.
+        # rdfs:Class; a TROV class there would make it a TROV node.
+        refused = refused_extra_keys(self.extra_fields, allowed=("@type",))
+        if any(is_trov_term(t) for t in as_list(self.extra_fields.get("@type"))):
+            refused.append("@type")
+        if refused:
+            problems.append(
+                f"has keys it cannot carry: {refused}; other keys may describe "
+                f"the term, but not be a JSON-LD keyword other than @type, "
+                f"rdf:type or a TROV term, nor may @type be a TROV class"
             )
         return problems
 
@@ -669,13 +751,7 @@ class TRSCapability(TROVModel):
         ``rdf:type``, which would give the capability a second type, and a
         TROV term, whose meaning tro-utils would not read from there.
         """
-        refused = [
-            key
-            for key in self.extra_fields
-            if key.startswith("@")
-            or key in ("rdf:type", _RDF_TYPE)
-            or is_trov_term(key)
-        ]
+        refused = refused_extra_keys(self.extra_fields)
         if not refused:
             return None
         return (
@@ -873,6 +949,8 @@ class TrustedResearchSystem(TROVModel):
         }
         given = {term: term in values for term in _TROV_FIELDS}
         problem = trov_fields_problem(extra, given, disclaimer, limitation)
+        if problem is None:
+            problem = extra_fields_problem(extra)
         if problem is not None:
             raise ValueError(f"TRS profile {problem}")
         duplicate = duplicate_procedure_id(procedures)
@@ -937,6 +1015,11 @@ class TrustedResearchSystem(TROVModel):
             self.extra_fields, given, self.disclaimer, self.limitation
         )
 
+    def extra_fields_problem(self) -> str | None:
+        """Return what is wrong with the keys in :attr:`extra_fields`, or
+        ``None``; see :func:`extra_fields_problem`."""
+        return extra_fields_problem(self.extra_fields)
+
     @staticmethod
     def _resolve_profile_id(profile: dict[str, Any], trs_id: str | None) -> str:
         """Pick the TRS ``@id`` for *profile* and check that it conforms.
@@ -949,13 +1032,10 @@ class TrustedResearchSystem(TROVModel):
             return validate_trs_id(trs_id, "TRS @id")
         if "@id" in profile:
             return validate_trs_id(profile["@id"], "TRS profile @id")
-        # A TRS's URL already identifies it globally.  trov:url is read only
-        # for profiles written before the TRS was described with schema.org
-        # properties; the TROV vocabulary never defined that term.
-        for key in ("schema:url", "trov:url"):
-            url = profile.get(key)
-            if url is not None and is_conforming_trs_id(url):
-                return url
+        # A TRS's URL already identifies it globally.
+        url = profile.get("schema:url")
+        if url is not None and is_conforming_trs_id(url):
+            return url
         return UNIDENTIFIED_TRS_ID
 
     # ------------------------------------------------------------------

@@ -128,6 +128,116 @@ class TestCapabilityExtraKeys:
         assert cap.extra_fields_problem() is None
 
 
+class TestOtherNodesExtraKeys:
+    """Operating procedures, custom terms and the TRS keep their other keys
+    too, under the rule capabilities follow: none may be a JSON-LD keyword,
+    rdf:type or a TROV term."""
+
+    TRS_ID = "https://trs.example.org/"
+    PROCEDURE = {
+        "@id": "https://trs.example.org/run",
+        "@type": "trov:OperatingProcedure",
+    }
+    CUSTOM_TERM = {
+        "@id": "mytrs:CanAudit",
+        "rdfs:subClassOf": {"@id": "trov:TRSCapabilityType"},
+    }
+
+    # (node, key, value); node is where the key goes.
+    REFUSED = [
+        ("procedure", "rdf:type", {"@id": "trov:TRSCapability"}),
+        ("procedure", "@reverse", {"trov:hasCapability": {"@id": "ex:x"}}),
+        ("procedure", "trov:hasCapability", {"@id": "ex:cap"}),
+        ("custom term", "rdf:type", {"@id": "rdfs:Class"}),
+        ("custom term", "@context", {"trov": "https://elsewhere.example/#"}),
+        ("custom term", "@type", "trov:TRSCapability"),
+        ("custom term", "trov:limitation", ["none"]),
+        ("TRS", "rdf:type", {"@id": "trov:TimeStampingAuthority"}),
+        ("TRS", "@reverse", {"ex:knows": {"@id": "ex:x"}}),
+        ("TRS", "@context", {"trov": "https://elsewhere.example/#"}),
+        ("TRS", "trov:hasArtifact", []),
+        ("TRS", "trov:url", "https://trs.example.org/"),
+    ]
+
+    def _profile(self, node, key, value):
+        procedure, term, profile = dict(self.PROCEDURE), dict(self.CUSTOM_TERM), {}
+        target = {"procedure": procedure, "custom term": term, "TRS": profile}[node]
+        target[key] = value
+        return {
+            "@id": self.TRS_ID,
+            "trov:hasOperatingProcedure": [procedure],
+            "trov:customTerm": [term],
+            **profile,
+        }
+
+    @pytest.mark.parametrize("node,key,value", REFUSED)
+    def test_profile_refuses_them(self, node, key, value):
+        with pytest.raises(ValueError, match="cannot carry") as excinfo:
+            TrustedResearchSystem.from_profile(self._profile(node, key, value))
+        assert repr(key) in str(excinfo.value)
+
+    @pytest.mark.parametrize("node,key,value", REFUSED)
+    def test_save_refuses_them_from_a_loaded_declaration(
+        self, node, key, value, tmp_path
+    ):
+        import json
+
+        from tro_utils.models import TransparentResearchObject
+
+        path = tmp_path / "tro.jsonld"
+        TransparentResearchObject(
+            trs=TrustedResearchSystem.from_profile(self._profile("TRS", "ex:k", 1))
+        ).save(path)
+        data = json.loads(path.read_text())
+        trs = data["@graph"][0]["trov:wasAssembledBy"]
+        target = {
+            "procedure": trs["trov:hasOperatingProcedure"][0],
+            "custom term": trs["trov:customTerm"][0],
+            "TRS": trs,
+        }[node]
+        target[key] = value
+        path.write_text(json.dumps(data))
+
+        tro = TransparentResearchObject.load(path)
+        with pytest.raises(ValueError, match="cannot carry"):
+            tro.save(path)
+
+    @pytest.mark.parametrize(
+        "node,key,value",
+        [
+            ("procedure", "ex:version", "2"),
+            ("custom term", "rdfs:label", "Audit logging"),
+            ("custom term", "@type", "rdfs:Class"),
+            ("TRS", "schema:url", "https://trs.example.org/"),
+            ("TRS", "rdfs:comment", "A TRS"),
+        ],
+    )
+    def test_other_keys_are_allowed(self, node, key, value):
+        trs = TrustedResearchSystem.from_profile(self._profile(node, key, value))
+        assert trs.extra_fields_problem() is None
+
+    def test_legacy_keys_get_their_schema_names(self):
+        with pytest.raises(
+            ValueError,
+            match="Rename trov:owner -> schema:owner, trov:contact -> schema:email",
+        ):
+            TrustedResearchSystem.from_profile(
+                {"trov:owner": "Someone", "trov:contact": "a@example.org"}
+            )
+
+    def test_trov_property_given_twice_is_reported_once(self):
+        """Left to trov_fields_problem, which says what is wrong with it."""
+        with pytest.raises(ValueError) as excinfo:
+            TrustedResearchSystem.from_profile(
+                {
+                    "trov:disclaimer": "One.",
+                    "https://w3id.org/trace/trov/0.2#disclaimer": "Two.",
+                }
+            )
+        assert "given more than once" in str(excinfo.value)
+        assert "cannot carry" not in str(excinfo.value)
+
+
 class TestTrustedResearchSystem:
     """Unit tests for TrustedResearchSystem."""
 

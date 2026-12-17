@@ -82,21 +82,16 @@ class TestProfileResolution:
         )
         assert trs.trs_id == "https://wholetale.org/"
 
-    def test_legacy_trov_url_still_used(self):
+    def test_legacy_trov_url_is_refused_with_a_hint(self):
         """Profiles predating the schema.org description of the TRS.
 
-        trov:url was never a TROV term, but profiles in the wild use it, and
-        dropping it would silently demote those systems to the unidentified
+        trov:url was never a TROV term: copied into the declaration, it
+        failed tro-checks' trov-terms-known.  The profile is refused, saying
+        what to write instead, rather than demoted to the unidentified
         placeholder.
         """
-        trs = TrustedResearchSystem.from_profile({"trov:url": "http://localhost/"})
-        assert trs.trs_id == "http://localhost/"
-
-    def test_schema_url_wins_over_trov_url(self):
-        trs = TrustedResearchSystem.from_profile(
-            {"schema:url": "https://wholetale.org/", "trov:url": "http://localhost/"}
-        )
-        assert trs.trs_id == "https://wholetale.org/"
+        with pytest.raises(ValueError, match="Rename trov:url -> schema:url"):
+            TrustedResearchSystem.from_profile({"trov:url": "http://localhost/"})
 
     def test_profile_id_wins_over_url(self):
         trs = TrustedResearchSystem.from_profile(

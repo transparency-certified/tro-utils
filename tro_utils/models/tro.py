@@ -280,8 +280,9 @@ class TransparentResearchObject(TROVModel):
         Raises:
             ValueError: If the TRS ``@id``, a capability ``@id``, or a
                 performance attribute's ``trov:warrantedBy`` does not conform,
-                if a capability has a key other than ``@id`` and ``@type``
-                that it cannot carry, if a capability or attribute has a
+                if the TRS, a capability, an operating procedure or a custom
+                term has a key beside its typed fields that it cannot carry
+                (see :func:`~tro_utils.models.trs.refused_extra_keys`), if a capability or attribute has a
                 ``trov:`` type TROV does not define for it, if a capability or performance attribute
                 has a type of the TRS's own that the TRS does not declare
                 under ``trov:customTerm``, or a custom term does not
@@ -816,7 +817,7 @@ class TransparentResearchObject(TROVModel):
             ValueError: Naming every problem; see
                 :func:`~tro_utils.models.trs.trov_fields_problem`.
         """
-        problem = self.trs.trov_fields_problem()
+        problem = self.trs.trov_fields_problem() or self.trs.extra_fields_problem()
         if problem is not None:
             raise ValueError(f"TRS {problem}")
 
