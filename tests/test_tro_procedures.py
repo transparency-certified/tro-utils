@@ -319,6 +319,20 @@ class TestSave:
         with pytest.raises(ValueError, match="not an operating procedure"):
             tro.add_performance(START, END, procedure="https://trs.example.org/x")
 
+    def test_procedure_without_type_is_saved(self, tmp_path):
+        # Earlier releases copied profile procedures verbatim, @type or not.
+        def edit(graph):
+            del graph["trov:wasAssembledBy"]["trov:hasOperatingProcedure"][0]["@type"]
+
+        tro = self._loaded(edit)
+        tro.save(tmp_path / "tro.jsonld")
+
+        written = json.loads((tmp_path / "tro.jsonld").read_text())
+        procedure = written["@graph"][0]["trov:wasAssembledBy"][
+            "trov:hasOperatingProcedure"
+        ][0]
+        assert procedure["@type"] == "trov:OperatingProcedure"
+
     def test_full_iri_keys_are_read(self, tmp_path):
         def edit(graph):
             perf = graph["trov:hasPerformance"][0]
@@ -434,6 +448,32 @@ class TestCLI:
 
         assert result.exit_code == 1
         assert "is not an operating procedure of the TRS" in result.output
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+
+    def test_bad_profile_is_an_error_not_a_traceback(self, tmp_path):
+        profile = tmp_path / "trs.jsonld"
+        profile.write_text(
+            json.dumps(
+                {**PROFILE, "trov:hasOperatingProcedure": [{"@id": RUN}, {"@id": RUN}]}
+            )
+        )
+
+        result = CliRunner().invoke(
+            cli,
+            [
+                "--declaration",
+                str(tmp_path / "tro.jsonld"),
+                "--profile",
+                str(profile),
+                "performance",
+                "add",
+                "-m",
+                "Run",
+            ],
+        )
+
+        assert result.exit_code == 1
+        assert "more than once" in result.output
         assert result.exception is None or isinstance(result.exception, SystemExit)
 
     def test_c_is_not_command(self, declaration):
@@ -568,4 +608,101 @@ class TestReport:
             f"| [Run \\[isolated\\] \\| fast](<{DOCS}>) | {RUN} "
             f"| Line one line \\| two |" in report
         )
-        assert "| Run [isolated] \\| fast | `` echo `date` \\| wc `` |" in report
+        assert "| Run \\[isolated\\] \\| fast | `` echo `date` \\| wc `` |" in report
+
+    def _declared(self, tmp_path, procedure, **profile):
+        path = tmp_path / "trs.jsonld"
+        path.write_text(
+            json.dumps(
+                {**PROFILE, "trov:hasOperatingProcedure": [procedure], **profile}
+            )
+        )
+        tro = TRO(filepath=str(tmp_path / "tro.jsonld"), profile=str(path))
+        return tro
+
+    def test_command_fence_outruns_its_backticks(self, tmp_path):
+        tro = self._declared(tmp_path, {"@id": RUN})
+        tro.add_performance(None, None, command="echo ``x`` | y")
+        tro.save()
+
+        report = self._report(tmp_path, tmp_path / "tro.jsonld")
+
+        assert "| ``` echo ``x`` \\| y ``` |" in report
+
+    def test_link_survives_backslash_and_angle_bracket(self, tmp_path):
+        tro = self._declared(
+            tmp_path,
+            {
+                "@id": RUN,
+                "rdfs:label": "Run on C:\\",
+                "rdfs:seeAlso": {"@id": "https://docs.example.org/a>b"},
+            },
+        )
+        tro.save()
+
+        report = self._report(tmp_path, tmp_path / "tro.jsonld")
+
+        assert "| [Run on C\\:\\\\](<https://docs.example.org/a\\>b>) |" in report
+
+    def test_trs_text_cannot_become_markup(self, tmp_path):
+        tro = self._declared(
+            tmp_path,
+            {"@id": RUN, "rdfs:comment": "<b>bold</b>"},
+            **{
+                "trov:disclaimer": "# Not audited\n- really",
+                "trov:limitation": "1. *first*",
+            },
+        )
+        tro.save()
+
+        report = self._report(tmp_path, tmp_path / "tro.jsonld")
+
+        assert "\\<b\\>bold\\<\\/b\\> |" in report
+        assert "### Disclaimer\n\n\\# Not audited \\- really\n" in report
+        assert "- 1\\. \\*first\\*\n" in report
+
+    def test_language_tagged_label_and_comment(self, tmp_path):
+        tro = self._declared(tmp_path, {"@id": RUN})
+        tro.save()
+        data = json.loads((tmp_path / "tro.jsonld").read_text())
+        procedure = data["@graph"][0]["trov:wasAssembledBy"][
+            "trov:hasOperatingProcedure"
+        ][0]
+        procedure["rdfs:label"] = {"@value": "Run", "@language": "en"}
+        procedure["rdfs:comment"] = [{"@value": "In a box", "@language": "en"}]
+        (tmp_path / "tro.jsonld").write_text(json.dumps(data))
+
+        report = self._report(tmp_path, tmp_path / "tro.jsonld")
+
+        assert f"| Run | {RUN} | In a box |" in report
+        assert "@value" not in report
+
+    def test_empty_label_shows_the_id(self, tmp_path):
+        tro = self._declared(tmp_path, {"@id": RUN, "rdfs:label": ""})
+        tro.add_performance(None, None, procedure=RUN)
+        tro.save()
+
+        report = self._report(tmp_path, tmp_path / "tro.jsonld")
+
+        assert "| Procedure |" in report
+        assert (
+            "| https\\:\\/\\/trs\\.example\\.org\\/isolated\\-container\\-run |"
+            in report
+        )
+
+    def test_unhashable_ids_do_not_crash(self, tmp_path):
+        tro = self._declared(tmp_path, {"@id": RUN})
+        tro.add_performance(None, None, procedure=RUN)
+        tro.save()
+        data = json.loads((tmp_path / "tro.jsonld").read_text())
+        graph = data["@graph"][0]
+        graph["trov:wasAssembledBy"]["trov:hasOperatingProcedure"][0]["@id"] = [
+            RUN,
+            DOCS,
+        ]
+        graph["trov:hasPerformance"][0]["trov:procedure"] = {"@id": [RUN, DOCS]}
+        (tmp_path / "tro.jsonld").write_text(json.dumps(data))
+
+        report = self._report(tmp_path, tmp_path / "tro.jsonld")
+
+        assert "### Operating Procedures" in report

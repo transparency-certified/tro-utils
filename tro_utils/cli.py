@@ -1017,14 +1017,16 @@ def performance_add(
     gpg_passphrase = ctx.params.get("gpg_passphrase")
     profile = ctx.params.get("profile")
     extra_context = ctx.params.get("extra_context") or []
-    tro = TRO(
-        filepath=declaration,
-        gpg_fingerprint=gpg_fingerprint,
-        gpg_passphrase=gpg_passphrase,
-        profile=profile,
-        extra_context=extra_context or None,
-    )
     try:
+        # Inside the try: building a new declaration loads the profile,
+        # which refuses a malformed operating procedure.
+        tro = TRO(
+            filepath=declaration,
+            gpg_fingerprint=gpg_fingerprint,
+            gpg_passphrase=gpg_passphrase,
+            profile=profile,
+            extra_context=extra_context or None,
+        )
         tro.add_performance(
             start,
             end,

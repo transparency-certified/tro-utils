@@ -34,6 +34,13 @@ def compact_trov(value: Any) -> Any:
     return value
 
 
+def as_list(value: Any) -> list[Any]:
+    """Return a JSON-LD value that may be one item or an array as a list."""
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
 def is_trov_term(value: Any) -> bool:
     """Return whether *value* names a TROV term, under any version's
     namespace, as a ``trov:`` compact IRI or in full."""

@@ -14,11 +14,12 @@ import importlib.resources
 import json
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
 
-from jinja2 import Template
+from jinja2 import Environment
 import graphviz
 
 from . import __version__, tsa
@@ -26,7 +27,7 @@ from .models import TransparentResearchObject
 from .models.tro import GPG_SIGNING, validate_extra_context
 from .models.agent import ORGANIZATION, Agent
 from .models.trs import TrustedResearchSystem
-from .models.vocabulary import compact_trov
+from .models.vocabulary import as_list, compact_trov
 from .trs_keys import TRSKeyList, normalize_fingerprint
 
 #: TRACE logo shown in report headers, bundled so reports don't depend on a
@@ -42,23 +43,42 @@ GPG_HOME = os.environ.get("GPG_HOME")
 _VERIFY_OPTIONS = ["--no-auto-key-retrieve"]
 
 
-def _literal_texts(value):
-    """Return the text of each value of a literal-valued property.
+def _literal_text(item):
+    """Return the text of one JSON-LD value: a plain literal, a value object
+    such as ``{"@value": "...", "@language": "en"}``, or a reference
+    ``{"@id": "..."}``, shown by its ``@id``."""
+    if isinstance(item, dict):
+        for key in ("@value", "@id"):
+            if key in item:
+                return str(item[key])
+    return str(item)
 
-    A value may be one literal or an array of them, each a plain string or a
-    value object such as ``{"@value": "...", "@language": "en"}``.
+
+def _literal_texts(value):
+    """Return the text of each value of a property that may hold one value
+    or an array of them; see :func:`_literal_text`."""
+    return [_literal_text(item) for item in as_list(value)]
+
+
+def _label(value):
+    """Return the text of an ``rdfs:label`` or ``rdfs:comment``, its values
+    joined, or ``None`` if it has none or only empty ones."""
+    return "; ".join(text for text in _literal_texts(value) if text) or None
+
+
+# Every ASCII punctuation character may be backslash-escaped in CommonMark,
+# and then stands for itself.
+_MARKDOWN_PUNCTUATION = re.compile(r"""([!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])""")
+
+
+def _markdown_text(value):
+    """Return *value* as Markdown that shows it as written, on one line.
+
+    Used as the ``md`` filter in report templates for text the TRS supplies,
+    which must not become a heading, a list, a link or HTML.
     """
-    if value is None:
-        return []
-    values = value if isinstance(value, list) else [value]
-    return [
-        (
-            str(item["@value"])
-            if isinstance(item, dict) and "@value" in item
-            else str(item)
-        )
-        for item in values
-    ]
+    text = _MARKDOWN_PUNCTUATION.sub(r"\\\1", str(value))
+    return " ".join(text.splitlines())
 
 
 def _kill_gpg_agent(gnupghome):
@@ -808,10 +828,11 @@ class TRO:
                     arrangements[keys[n]]["artifacts"][location]["status"] = "Created"
 
         # A performance's procedure is shown by its label, when it has one.
+        # Ids are read unchecked, so one that is not a string is skipped.
         procedure_names = {
-            procedure.procedure_id: procedure.label
+            procedure.procedure_id: _label(procedure.label)
             for procedure in self._model.trs.procedures
-            if isinstance(procedure.label, str)
+            if isinstance(procedure.procedure_id, str) and _label(procedure.label)
         }
 
         data = {
@@ -835,8 +856,10 @@ class TRO:
                         for ref in perf.contributed_to_arrangements
                     ],
                     "description": perf.comment,
-                    "procedure": procedure_names.get(
-                        perf.procedure_id, perf.procedure_id
+                    "procedure": (
+                        procedure_names.get(perf.procedure_id, perf.procedure_id)
+                        if isinstance(perf.procedure_id, str)
+                        else perf.procedure_id
                     ),
                     "command": perf.command,
                 }
@@ -850,8 +873,8 @@ class TRO:
             "procedures": [
                 {
                     "id": procedure.procedure_id,
-                    "label": procedure.label,
-                    "comment": procedure.comment,
+                    "label": _label(procedure.label),
+                    "comment": _label(procedure.comment),
                     "see_also": procedure.see_also_id,
                 }
                 for procedure in self._model.trs.procedures
@@ -874,7 +897,9 @@ class TRO:
         }
 
         with open(template) as file_:
-            template = Template(file_.read())
+            env = Environment()
+            env.filters["md"] = _markdown_text
+            template = env.from_string(file_.read())
 
         with open(report, "w") as fh:
             fh.write(template.render(tro=data))

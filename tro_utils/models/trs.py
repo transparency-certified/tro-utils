@@ -7,7 +7,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ._base import TROVModel
-from .vocabulary import compact_trov, is_trov_term, single_type, validate_trov_types
+from .vocabulary import (
+    as_list,
+    compact_trov,
+    is_trov_term,
+    single_type,
+    validate_trov_types,
+)
 
 # Profile keys that are handled as typed fields on TrustedResearchSystem;
 # all other keys are stored verbatim in ``extra_fields``.
@@ -36,13 +42,6 @@ _IRI_RE = re.compile(r"^(?P<prefix>[A-Za-z][A-Za-z0-9+.\-]*):(?P<rest>.+)$")
 # The trov prefix names the vocabulary itself, so a TRS minted under it would
 # not be the same TRS wherever it is defined.
 _RESERVED_PREFIX = "trov"
-
-
-def _as_list(value: Any) -> list[Any]:
-    """Return a JSON-LD value that may be one item or an array as a list."""
-    if value is None:
-        return []
-    return value if isinstance(value, list) else [value]
 
 
 def iri_prefix(value: Any) -> str | None:
@@ -177,14 +176,14 @@ def validate_procedure_id(value: Any, source: str = "operating procedure @id") -
 def duplicate_procedure_id(procedures: list["OperatingProcedure"]) -> Any:
     """Return the first ``@id`` two of *procedures* share, or ``None``.
 
-    Ids are compared as ``trov:procedure`` would match them, compacted.
+    The ids must already be valid (see :func:`validate_procedure_id`): none
+    is a TROV term, so each is written one way only and compared as is.
     """
-    seen: list[Any] = []
+    seen: set[str] = set()
     for procedure in procedures:
-        key = compact_trov(procedure.procedure_id)
-        if key in seen:
+        if procedure.procedure_id in seen:
             return procedure.procedure_id
-        seen.append(key)
+        seen.add(procedure.procedure_id)
     return None
 
 
@@ -279,7 +278,7 @@ class OperatingProcedure(TROVModel):
             raise ValueError(
                 f"A TRS profile operating procedure needs an @id; got {data!r}"
             )
-        procedure = cls.from_jsonld({"@type": OPERATING_PROCEDURE, **data})
+        procedure = cls.from_jsonld(data)
         procedure.validate()
         return procedure
 
@@ -306,12 +305,14 @@ class OperatingProcedure(TROVModel):
         """Deserialise from a declaration, permissively.
 
         Nothing is validated, so that a declaration with a malformed
-        procedure loads; ``save()`` reports it.
+        procedure loads; ``save()`` reports it.  A missing ``@type`` is
+        taken to be the only one it can be, as in a profile: earlier
+        releases copied profile procedures into declarations verbatim.
         """
         known = {"@id", "@type", "rdfs:label", "rdfs:comment", "rdfs:seeAlso"}
         return cls(
             procedure_id=data.get("@id"),
-            procedure_type=data.get("@type"),
+            procedure_type=data.get("@type", OPERATING_PROCEDURE),
             label=data.get("rdfs:label"),
             comment=data.get("rdfs:comment"),
             see_also=data.get("rdfs:seeAlso"),
@@ -457,7 +458,7 @@ class TrustedResearchSystem(TROVModel):
         ]
         procedures = [
             OperatingProcedure.from_profile_entry(entry)
-            for entry in _as_list(profile.get("trov:hasOperatingProcedure"))
+            for entry in as_list(profile.get("trov:hasOperatingProcedure"))
         ]
         duplicate = duplicate_procedure_id(procedures)
         if duplicate is not None:
@@ -535,7 +536,7 @@ class TrustedResearchSystem(TROVModel):
         capabilities = [
             TRSCapability.from_jsonld(cap) for cap in data.get("trov:hasCapability", [])
         ]
-        entries = _as_list(data.get("trov:hasOperatingProcedure"))
+        entries = as_list(data.get("trov:hasOperatingProcedure"))
         procedures = [
             OperatingProcedure.from_jsonld(entry)
             for entry in entries

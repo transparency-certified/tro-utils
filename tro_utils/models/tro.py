@@ -627,14 +627,16 @@ class TransparentResearchObject(TROVModel):
         return attribute
 
     def _resolve_procedure(self, procedure: str) -> str:
-        """Return the ``@id`` of the TRS's operating procedure *procedure*
-        names, however it is written.
+        """Return the ``@id`` of the TRS's operating procedure *procedure*.
+
+        A procedure ``@id`` is never a TROV term, so it has one spelling
+        and is matched as written.
 
         Raises:
             ValueError: If the TRS declares no such procedure.
         """
         for declared in self.trs.procedures:
-            if compact_trov(declared.procedure_id) == compact_trov(procedure):
+            if declared.procedure_id == procedure:
                 return declared.procedure_id
         raise ValueError(
             f"{procedure!r} is not an operating procedure of the TRS; it "
