@@ -323,6 +323,9 @@ class TransparentResearchObject(TROVModel):
             )
         for performance in self.performances:
             for attribute in performance.attributes:
+                problem = attribute.warrant_problem()
+                if problem is not None:
+                    raise ValueError(problem)
                 validate_capability_id(
                     attribute.warranted_by_id,
                     f"trov:warrantedBy of {attribute.attribute_id!r}",

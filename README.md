@@ -186,7 +186,13 @@ allow:
   Specification allows several warrants without saying whether each must
   fit; this is tro-utils' reading. A loaded declaration that breaks these
   rules — or has an empty `trov:warrantedBy`, or a warrant naming nothing in
-  the declaration and nothing outside it — loads but cannot be saved.
+  the declaration and nothing outside it — loads but cannot be saved. A
+  warrant must be a reference, `{"@id": ...}` and nothing else: one with
+  more in it, which earlier releases wrote back as a bare reference, losing
+  the rest, is kept as written and cannot be saved. A performance attribute
+  has exactly one warrant; a declaration giving it none, or something other
+  than one reference, used to fail to load and now loads but cannot be
+  saved.
 - **A capability, performance attribute or TRO attribute has one `@type`, a
   string**, as the TRACE Specification gives it. A profile or declaration
   giving one several types, or none, is refused when it is read.

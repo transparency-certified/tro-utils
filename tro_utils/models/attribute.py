@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ._base import TROVModel
-from .vocabulary import single_type
+from .vocabulary import as_list, reference_id, single_type
 
 
 @dataclass
@@ -57,16 +57,14 @@ class TROAttribute(TROVModel):
         Returns:
             :class:`TROAttribute` instance.
         """
-        warrants = data.get("trov:warrantedBy", [])
-        if not isinstance(warrants, list):
-            warrants = [warrants]
-
-        def is_reference(value: Any) -> bool:
-            return isinstance(value, dict) and isinstance(value.get("@id"), str)
-
+        # A reference is {"@id": ...} and nothing else, as for performance
+        # attributes: anything more would be lost when written back as one.
+        warrants = as_list(data.get("trov:warrantedBy"))
         return cls(
             attribute_id=data["@id"],
             attribute_type=single_type(data, "TRO attribute", RuntimeError),
-            warranted_by_ids=[ref["@id"] for ref in warrants if is_reference(ref)],
-            unreadable_warrants=[w for w in warrants if not is_reference(w)],
+            warranted_by_ids=[
+                reference_id(w) for w in warrants if reference_id(w) is not None
+            ],
+            unreadable_warrants=[w for w in warrants if reference_id(w) is None],
         )

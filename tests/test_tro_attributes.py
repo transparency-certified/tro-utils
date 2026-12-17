@@ -512,6 +512,17 @@ class TestMalformedWarrants:
                 {"trov:warrantedBy": [{"@id": CODE_CAP}, "trp/0/attribute/0"]},
                 "is not a reference",
             ),
+            # More than a reference: written back as one, the rest would be
+            # lost, so it is kept as written and reported instead.
+            (
+                {
+                    "trov:warrantedBy": {
+                        "@id": CODE_CAP,
+                        "@type": "trov:CanEnsureCodeIncludedInTROPackage",
+                    }
+                },
+                "is not a reference",
+            ),
         ],
     )
     def test_load_then_report_on_save(self, tmp_path, attribute, message):
@@ -747,3 +758,54 @@ class TestWarrantsAlongsideTheFittingOne:
             }
         ]
         TransparentResearchObject.from_jsonld(jld).save(tmp_path / "tro.jsonld")
+
+
+class TestMalformedPerformanceAttributeWarrants:
+    """A performance attribute is warranted by exactly one reference; a
+    declaration giving none, or something else, loads and is reported when
+    saved, rather than crashing the loader."""
+
+    @pytest.mark.parametrize(
+        "warrant, message",
+        [
+            (None, "has no trov:warrantedBy"),
+            (ISOLATION_CAP, "is not one reference"),
+            ([{"@id": ISOLATION_CAP}], "is not one reference"),
+            ({"@id": ISOLATION_CAP, "@type": "x:Y"}, "is not one reference"),
+            ({"@id": 3}, "is not one reference"),
+        ],
+    )
+    def test_load_then_report_on_save(self, tmp_path, warrant, message):
+        jld = _make_tro().to_jsonld()
+        attribute = jld["@graph"][0]["trov:hasPerformance"][0][
+            "trov:hasPerformanceAttribute"
+        ][0]
+        if warrant is None:
+            del attribute["trov:warrantedBy"]
+        else:
+            attribute["trov:warrantedBy"] = warrant
+
+        tro = TransparentResearchObject.from_jsonld(jld)
+
+        written = tro.to_jsonld()["@graph"][0]["trov:hasPerformance"][0][
+            "trov:hasPerformanceAttribute"
+        ][0]
+        assert written.get("trov:warrantedBy") == warrant
+        with pytest.raises(ValueError, match=f"trp/0/attribute/0: .*{message}"):
+            tro.save(tmp_path / "tro.jsonld")
+
+    def test_cli_reports_it(self, tmp_path):
+        jld = _make_tro().to_jsonld()
+        attribute = jld["@graph"][0]["trov:hasPerformance"][0][
+            "trov:hasPerformanceAttribute"
+        ][0]
+        attribute["trov:warrantedBy"] = ISOLATION_CAP
+        path = tmp_path / "tro.jsonld"
+        path.write_text(json.dumps(jld))
+
+        listed = CliRunner().invoke(
+            cli, ["--declaration", str(path), "performance", "list", "-v"]
+        )
+
+        assert listed.exit_code == 0, listed.output
+        assert "trov:InternetIsolation" in listed.output

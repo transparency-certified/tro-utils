@@ -60,30 +60,64 @@ class ArrangementBinding(TROVModel):
 class PerformanceAttribute(TROVModel):
     """A single attribute of a :class:`TrustedResearchPerformance`.
 
-    Warranted by a :class:`~tro_utils.models.trs.TRSCapability`.
+    Warranted by exactly one :class:`~tro_utils.models.trs.TRSCapability`.
     """
 
     attribute_id: str
     attribute_type: str
-    warranted_by_id: str
+    # The @id of the capability that warrants the claim; None when a loaded
+    # declaration gives no warrant, or one that is not a reference.
+    warranted_by_id: str | None
+    # trov:warrantedBy as written in a loaded declaration, when it is not
+    # one reference -- a bare string, say.  Kept so that save() reports it
+    # rather than dropping it unseen.
+    unreadable_warrant: Any = None
 
     # ------------------------------------------------------------------
     # JSON-LD serialisation
     # ------------------------------------------------------------------
 
+    def warrant_problem(self) -> str | None:
+        """Return why ``trov:warrantedBy`` is not one reference, or ``None``."""
+        if self.warranted_by_id is not None:
+            return None
+        if self.unreadable_warrant is None:
+            return (
+                f"{self.attribute_id}: has no trov:warrantedBy; a performance "
+                f"attribute is warranted by exactly one TRS capability"
+            )
+        return (
+            f"{self.attribute_id}: trov:warrantedBy value "
+            f"{self.unreadable_warrant!r} is not one reference, such as "
+            f'{{"@id": "trov:CanProvideInternetIsolation"}}'
+        )
+
     def to_jsonld(self) -> dict[str, Any]:
-        return {
+        result: dict[str, Any] = {
             "@id": self.attribute_id,
             "@type": self.attribute_type,
-            "trov:warrantedBy": {"@id": self.warranted_by_id},
         }
+        if self.warranted_by_id is not None:
+            result["trov:warrantedBy"] = {"@id": self.warranted_by_id}
+        elif self.unreadable_warrant is not None:
+            result["trov:warrantedBy"] = self.unreadable_warrant
+        return result
 
     @classmethod
     def from_jsonld(cls, data: dict[str, Any]) -> "PerformanceAttribute":
+        """Deserialise from a JSON-LD performance attribute dict.
+
+        A ``trov:warrantedBy`` that is missing, or not one reference (see
+        :func:`~tro_utils.models.vocabulary.reference_id`), loads, and is
+        reported when the TRO is saved.
+        """
+        warrant = data.get("trov:warrantedBy")
+        warranted_by_id = reference_id(warrant)
         return cls(
             attribute_id=data["@id"],
             attribute_type=single_type(data, "performance attribute", RuntimeError),
-            warranted_by_id=data["trov:warrantedBy"]["@id"],
+            warranted_by_id=warranted_by_id,
+            unreadable_warrant=warrant if warranted_by_id is None else None,
         )
 
 
