@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ._base import TROVModel
-from .vocabulary import compact_trov, single_type, validate_trov_types
+from .vocabulary import compact_trov, is_trov_term, single_type, validate_trov_types
 
 # Profile keys that are handled as typed fields on TrustedResearchSystem;
 # all other keys are stored verbatim in ``extra_fields``.
@@ -18,7 +18,11 @@ _KNOWN_TRS_KEYS = {
     "schema:description",
     "trov:publicKey",
     "trov:hasCapability",
+    "trov:hasOperatingProcedure",
 }
+
+#: The one ``@type`` TROV gives an operating procedure.
+OPERATING_PROCEDURE = "trov:OperatingProcedure"
 
 #: Used when a profile identifies the TRS neither by ``@id`` nor by a URL.
 UNIDENTIFIED_TRS_ID = "https://w3id.org/trace/tro-utils#unidentified-trs"
@@ -32,6 +36,13 @@ _IRI_RE = re.compile(r"^(?P<prefix>[A-Za-z][A-Za-z0-9+.\-]*):(?P<rest>.+)$")
 # The trov prefix names the vocabulary itself, so a TRS minted under it would
 # not be the same TRS wherever it is defined.
 _RESERVED_PREFIX = "trov"
+
+
+def _as_list(value: Any) -> list[Any]:
+    """Return a JSON-LD value that may be one item or an array as a list."""
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
 
 
 def iri_prefix(value: Any) -> str | None:
@@ -134,6 +145,180 @@ def validate_trs_id(value: Any, source: str = "TRS @id") -> str:
     )
 
 
+def validate_procedure_id(value: Any, source: str = "operating procedure @id") -> str:
+    """Return *value* unchanged, or raise if it cannot identify a procedure.
+
+    A procedure belongs to the TRS, like a capability, so ``trov:procedure``
+    must name it the same way in every declaration: an absolute IRI or a
+    compact IRI.  It is the TRS's own, not a vocabulary term, so a TROV
+    term is refused, whether written under the ``trov`` prefix or in full.
+
+    Args:
+        value: The candidate ``@id``.
+        source: Label for the error message.
+
+    Returns:
+        *value*.
+
+    Raises:
+        ValueError: If *value* does not conform.
+    """
+    if is_conforming_trs_id(value) and not is_trov_term(value):
+        return value
+    raise ValueError(
+        f"{source} must be an absolute IRI (e.g. "
+        f"'https://trs.example.org/isolated-container-run') or a compact IRI "
+        f"whose prefix is not '{_RESERVED_PREFIX}', and not a TROV term, so "
+        f"that trov:procedure refers to the same procedure wherever it is "
+        f"mentioned; got {value!r}"
+    )
+
+
+def duplicate_procedure_id(procedures: list["OperatingProcedure"]) -> Any:
+    """Return the first ``@id`` two of *procedures* share, or ``None``.
+
+    Ids are compared as ``trov:procedure`` would match them, compacted.
+    """
+    seen: list[Any] = []
+    for procedure in procedures:
+        key = compact_trov(procedure.procedure_id)
+        if key in seen:
+            return procedure.procedure_id
+        seen.append(key)
+    return None
+
+
+@dataclass
+class OperatingProcedure(TROVModel):
+    """An operating procedure a :class:`TrustedResearchSystem` declares.
+
+    A performance names the one it followed with ``trov:procedure``, so the
+    ``@id`` has to name the same procedure in every declaration -- see
+    :func:`validate_procedure_id`.  ``rdfs:label``, ``rdfs:comment`` and
+    ``rdfs:seeAlso`` describe it; any other key is kept in
+    :attr:`extra_fields` and written back verbatim.
+    """
+
+    procedure_id: str
+    # As written: TROV gives it one, trov:OperatingProcedure, which save()
+    # checks.
+    procedure_type: Any = OPERATING_PROCEDURE
+    label: Any = None
+    comment: Any = None
+    # As written; a reference such as {"@id": "https://docs.example.org/..."}.
+    see_also: Any = None
+    extra_fields: dict[str, Any] = field(default_factory=dict)
+
+    def problems(self) -> list[str]:
+        """Return what keeps this procedure from conforming, if anything.
+
+        Its ``@id`` must be an absolute or compact IRI, its ``@type``
+        ``trov:OperatingProcedure``, ``rdfs:label`` and ``rdfs:comment``
+        at most one string each, and ``rdfs:seeAlso`` at most one reference.
+        """
+        problems = []
+        try:
+            validate_procedure_id(self.procedure_id)
+        except ValueError as err:
+            problems.append(str(err))
+        if (
+            not isinstance(self.procedure_type, str)
+            or compact_trov(self.procedure_type) != OPERATING_PROCEDURE
+        ):
+            problems.append(
+                f"@type must be {OPERATING_PROCEDURE!r}; got {self.procedure_type!r}"
+            )
+        for key, value in (("rdfs:label", self.label), ("rdfs:comment", self.comment)):
+            if value is not None and not isinstance(value, str):
+                problems.append(f"{key} must be one string; got {value!r}")
+        if self.see_also is not None and self.see_also_id is None:
+            problems.append(
+                f"rdfs:seeAlso must be one reference, such as "
+                f'{{"@id": "https://docs.example.org/procedure"}}; '
+                f"got {self.see_also!r}"
+            )
+        return problems
+
+    @property
+    def see_also_id(self) -> str | None:
+        """The ``@id`` ``rdfs:seeAlso`` refers to, or ``None`` if it is not
+        one reference."""
+        see_also = self.see_also
+        if isinstance(see_also, dict) and set(see_also) == {"@id"}:
+            if isinstance(see_also["@id"], str):
+                return see_also["@id"]
+        return None
+
+    def validate(self) -> None:
+        """Raise if this procedure does not conform; see :meth:`problems`.
+
+        Raises:
+            ValueError: Naming the procedure and the first problem.
+        """
+        problems = self.problems()
+        if problems:
+            raise ValueError(
+                f"operating procedure {self.procedure_id!r}: {problems[0]}"
+            )
+
+    # ------------------------------------------------------------------
+    # Convenience constructors
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def from_profile_entry(cls, data: Any) -> "OperatingProcedure":
+        """Build a procedure from one ``trov:hasOperatingProcedure`` entry.
+
+        The ``@id`` is required; ``@type`` may be omitted, as there is only
+        one it can be.
+
+        Raises:
+            ValueError: If the entry does not conform; see :meth:`problems`.
+        """
+        if not isinstance(data, dict) or "@id" not in data:
+            raise ValueError(
+                f"A TRS profile operating procedure needs an @id; got {data!r}"
+            )
+        procedure = cls.from_jsonld({"@type": OPERATING_PROCEDURE, **data})
+        procedure.validate()
+        return procedure
+
+    # ------------------------------------------------------------------
+    # JSON-LD serialisation
+    # ------------------------------------------------------------------
+
+    def to_jsonld(self) -> dict[str, Any]:
+        result: dict[str, Any] = {
+            **self.extra_fields,
+            "@id": self.procedure_id,
+            "@type": self.procedure_type,
+        }
+        if self.label is not None:
+            result["rdfs:label"] = self.label
+        if self.comment is not None:
+            result["rdfs:comment"] = self.comment
+        if self.see_also is not None:
+            result["rdfs:seeAlso"] = self.see_also
+        return result
+
+    @classmethod
+    def from_jsonld(cls, data: dict[str, Any]) -> "OperatingProcedure":
+        """Deserialise from a declaration, permissively.
+
+        Nothing is validated, so that a declaration with a malformed
+        procedure loads; ``save()`` reports it.
+        """
+        known = {"@id", "@type", "rdfs:label", "rdfs:comment", "rdfs:seeAlso"}
+        return cls(
+            procedure_id=data.get("@id"),
+            procedure_type=data.get("@type"),
+            label=data.get("rdfs:label"),
+            comment=data.get("rdfs:comment"),
+            see_also=data.get("rdfs:seeAlso"),
+            extra_fields={k: v for k, v in data.items() if k not in known},
+        )
+
+
 @dataclass
 class TRSCapability(TROVModel):
     """A single capability declared by a :class:`TrustedResearchSystem`.
@@ -227,6 +412,11 @@ class TrustedResearchSystem(TROVModel):
     description: str = ""
     public_key: str | None = None
     capabilities: list[TRSCapability] = field(default_factory=list)
+    procedures: list[OperatingProcedure] = field(default_factory=list)
+    # Entries of trov:hasOperatingProcedure in a loaded declaration that are
+    # not nodes -- a bare IRI, say.  Kept so that save() reports them rather
+    # than dropping them unseen.
+    unreadable_procedures: list[Any] = field(default_factory=list)
     extra_fields: dict[str, Any] = field(default_factory=dict)
 
     # ------------------------------------------------------------------
@@ -250,19 +440,31 @@ class TrustedResearchSystem(TROVModel):
         Args:
             profile: Dict with optional keys ``@id``, ``schema:name``,
                 ``schema:description``, ``trov:publicKey``,
-                ``trov:hasCapability``, plus any vendor-specific fields.
+                ``trov:hasCapability``, ``trov:hasOperatingProcedure``, plus
+                any vendor-specific fields.
             trs_id: Overrides the ``@id`` carried by *profile*.
 
         Returns:
             :class:`TrustedResearchSystem` instance.
 
         Raises:
-            ValueError: If the resolved identifier does not conform.
+            ValueError: If the resolved identifier does not conform, or a
+                capability or operating procedure does not.
         """
         capabilities = [
             TRSCapability.from_profile_entry(cap)
             for cap in profile.get("trov:hasCapability", [])
         ]
+        procedures = [
+            OperatingProcedure.from_profile_entry(entry)
+            for entry in _as_list(profile.get("trov:hasOperatingProcedure"))
+        ]
+        duplicate = duplicate_procedure_id(procedures)
+        if duplicate is not None:
+            raise ValueError(
+                f"The TRS profile declares operating procedure "
+                f"{duplicate!r} more than once"
+            )
         extra = {k: v for k, v in profile.items() if k not in _KNOWN_TRS_KEYS}
         return cls(
             trs_id=cls._resolve_profile_id(profile, trs_id),
@@ -270,6 +472,7 @@ class TrustedResearchSystem(TROVModel):
             description=profile.get("schema:description", ""),
             public_key=profile.get("trov:publicKey"),
             capabilities=capabilities,
+            procedures=procedures,
             extra_fields=extra,
         )
 
@@ -304,6 +507,11 @@ class TrustedResearchSystem(TROVModel):
             "@type": ["trov:TrustedResearchSystem", "schema:Organization"],
             "trov:hasCapability": [cap.to_jsonld() for cap in self.capabilities],
         }
+        if self.procedures or self.unreadable_procedures:
+            result["trov:hasOperatingProcedure"] = [
+                *(procedure.to_jsonld() for procedure in self.procedures),
+                *self.unreadable_procedures,
+            ]
         # Merge extra (vendor) fields first so typed fields can override
         result.update(self.extra_fields)
         if self.name:
@@ -327,6 +535,12 @@ class TrustedResearchSystem(TROVModel):
         capabilities = [
             TRSCapability.from_jsonld(cap) for cap in data.get("trov:hasCapability", [])
         ]
+        entries = _as_list(data.get("trov:hasOperatingProcedure"))
+        procedures = [
+            OperatingProcedure.from_jsonld(entry)
+            for entry in entries
+            if isinstance(entry, dict)
+        ]
         extra = {k: v for k, v in data.items() if k not in _KNOWN_TRS_KEYS}
         return cls(
             # Read as-is: declarations predating this rule carry a bare
@@ -336,5 +550,7 @@ class TrustedResearchSystem(TROVModel):
             description=data.get("schema:description", ""),
             public_key=data.get("trov:publicKey"),
             capabilities=capabilities,
+            procedures=procedures,
+            unreadable_procedures=[e for e in entries if not isinstance(e, dict)],
             extra_fields=extra,
         )

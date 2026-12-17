@@ -42,6 +42,25 @@ GPG_HOME = os.environ.get("GPG_HOME")
 _VERIFY_OPTIONS = ["--no-auto-key-retrieve"]
 
 
+def _literal_texts(value):
+    """Return the text of each value of a literal-valued property.
+
+    A value may be one literal or an array of them, each a plain string or a
+    value object such as ``{"@value": "...", "@language": "en"}``.
+    """
+    if value is None:
+        return []
+    values = value if isinstance(value, list) else [value]
+    return [
+        (
+            str(item["@value"])
+            if isinstance(item, dict) and "@value" in item
+            else str(item)
+        )
+        for item in values
+    ]
+
+
 def _kill_gpg_agent(gnupghome):
     """Stop the gpg-agent serving *gnupghome*, which would outlive its removal."""
     try:
@@ -701,6 +720,8 @@ class TRO:
         modified_arrangement=None,  # str | (str, str|None) | list[...] | None
         attrs=None,
         extra_attributes=None,
+        procedure=None,
+        command=None,
     ):
         self._model.add_performance(
             start_time=start_time,
@@ -710,6 +731,8 @@ class TRO:
             modified_arrangement=modified_arrangement,
             attrs=attrs,
             extra_attributes=extra_attributes,
+            procedure=procedure,
+            command=command,
         )
 
     # ------------------------------------------------------------------
@@ -784,6 +807,13 @@ class TRO:
                 else:
                     arrangements[keys[n]]["artifacts"][location]["status"] = "Created"
 
+        # A performance's procedure is shown by its label, when it has one.
+        procedure_names = {
+            procedure.procedure_id: procedure.label
+            for procedure in self._model.trs.procedures
+            if isinstance(procedure.label, str)
+        }
+
         data = {
             **graph,
             # A creator that is the TRS is only referenced by @id in the
@@ -805,6 +835,10 @@ class TRO:
                         for ref in perf.contributed_to_arrangements
                     ],
                     "description": perf.comment,
+                    "procedure": procedure_names.get(
+                        perf.procedure_id, perf.procedure_id
+                    ),
+                    "command": perf.command,
                 }
                 for perf in self._model.performances
             ],
@@ -813,6 +847,23 @@ class TRO:
                 {"type": compact_trov(cap.capability_type), "id": cap.capability_id}
                 for cap in self._model.trs.capabilities
             ],
+            "procedures": [
+                {
+                    "id": procedure.procedure_id,
+                    "label": procedure.label,
+                    "comment": procedure.comment,
+                    "see_also": procedure.see_also_id,
+                }
+                for procedure in self._model.trs.procedures
+            ],
+            # TROV terms the TRACE Specification does not describe yet, so
+            # their form is not checked; any value is shown as text.
+            "disclaimer": _literal_texts(
+                self._model.trs.extra_fields.get("trov:disclaimer")
+            ),
+            "limitations": _literal_texts(
+                self._model.trs.extra_fields.get("trov:limitation")
+            ),
             "attributes": [
                 {
                     "type": compact_trov(attr.attribute_type),

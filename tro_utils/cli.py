@@ -989,8 +989,28 @@ def generate_report(ctx, template, output):
     multiple=True,
     help="Modified arrangement: ARRANGEMENT_ID or ARRANGEMENT_ID:MOUNT_PATH. May be repeated.",
 )
+@click.option(
+    "--procedure",
+    "-p",
+    type=click.STRING,
+    required=False,
+    help=(
+        "@id of the TRS operating procedure the performance followed; the "
+        "TRS must declare it under trov:hasOperatingProcedure."
+    ),
+)
+@click.option(
+    # No -c: that is the global --extra-context, and taking it here would
+    # record what was meant as context as the command.
+    "--command",
+    type=click.STRING,
+    required=False,
+    help="The command that started the performance, as one string.",
+)
 @click.pass_context
-def performance_add(ctx, comment, start, end, attribute, accessed, modified):
+def performance_add(
+    ctx, comment, start, end, attribute, accessed, modified, procedure, command
+):
     ctx = ctx.parent.parent
     declaration = ctx.params.get("declaration")
     gpg_fingerprint = ctx.params.get("gpg_fingerprint")
@@ -1004,15 +1024,20 @@ def performance_add(ctx, comment, start, end, attribute, accessed, modified):
         profile=profile,
         extra_context=extra_context or None,
     )
-    tro.add_performance(
-        start,
-        end,
-        comment=comment,
-        accessed_arrangement=[_parse_arrangement_ref(v) for v in accessed] or None,
-        modified_arrangement=[_parse_arrangement_ref(v) for v in modified] or None,
-        attrs=attribute,
-    )
-    tro.save()
+    try:
+        tro.add_performance(
+            start,
+            end,
+            comment=comment,
+            accessed_arrangement=[_parse_arrangement_ref(v) for v in accessed] or None,
+            modified_arrangement=[_parse_arrangement_ref(v) for v in modified] or None,
+            attrs=attribute,
+            procedure=procedure,
+            command=command,
+        )
+        tro.save()
+    except ValueError as err:
+        raise click.ClickException(str(err)) from err
 
 
 @performance.command(name="list", help="List performances recorded in the TRO")
@@ -1026,6 +1051,13 @@ def list_performance(ctx, verbose):
             continue
         print(f"  - Started: {p.get('trov:startedAtTime', 'n/a')}")
         print(f"  - Ended: {p.get('trov:endedAtTime', 'n/a')}")
+        if "trov:procedure" in p:
+            procedure = p["trov:procedure"]
+            if isinstance(procedure, dict):
+                procedure = procedure.get("@id")
+            print(f"  - Procedure: {procedure}")
+        if "trov:command" in p:
+            print(f"  - Command: {p['trov:command']}")
         for label, key in (
             ("Accessed", "trov:accessedArrangement"),
             ("Contributed to", "trov:contributedToArrangement"),

@@ -6,7 +6,7 @@ import datetime
 from dataclasses import dataclass, field
 from typing import Any
 
-from .vocabulary import single_type
+from .vocabulary import compact_trov, single_type
 from ._base import TROVModel, ensure_aware
 
 
@@ -93,6 +93,10 @@ class TrustedResearchPerformance(TROVModel):
     accessed_arrangements: list[ArrangementBinding] = field(default_factory=list)
     contributed_to_arrangements: list[ArrangementBinding] = field(default_factory=list)
     attributes: list[PerformanceAttribute] = field(default_factory=list)
+    # The @id of the TRS's operating procedure the performance followed.
+    procedure_id: str | None = None
+    # The command that started the performance, as one string.
+    command: str | None = None
     extra_attributes: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -119,6 +123,10 @@ class TrustedResearchPerformance(TROVModel):
             result["trov:startedAtTime"] = ensure_aware(self.started_at).isoformat()
         if self.ended_at is not None:
             result["trov:endedAtTime"] = ensure_aware(self.ended_at).isoformat()
+        if self.procedure_id is not None:
+            result["trov:procedure"] = {"@id": self.procedure_id}
+        if self.command is not None:
+            result["trov:command"] = self.command
         if len(self.accessed_arrangements) == 1:
             result["trov:accessedArrangement"] = self.accessed_arrangements[
                 0
@@ -142,6 +150,11 @@ class TrustedResearchPerformance(TROVModel):
     @classmethod
     def from_jsonld(cls, data: dict[str, Any]) -> "TrustedResearchPerformance":
         """Deserialise from a JSON-LD performance dict.
+
+        ``trov:procedure`` and ``trov:command`` are read under their
+        ``trov:`` names or in full.  One that is not one reference, or not
+        one string, or that is given under both names, is kept as written
+        in :attr:`extra_attributes`, where ``save()`` reports it.
 
         Args:
             data: Dict with ``@id``, optional timing keys, arrangement refs, etc.
@@ -179,6 +192,24 @@ class TrustedResearchPerformance(TROVModel):
             "trov:accessedArrangement",
             "trov:contributedToArrangement",
         }
+
+        def _single(term: str) -> tuple[str | None, Any]:
+            """Return the one key naming *term*, however it is written, and
+            its value; ``(None, None)`` if there is none, or several."""
+            keys = [k for k in data if compact_trov(k) == term]
+            return (keys[0], data[keys[0]]) if len(keys) == 1 else (None, None)
+
+        procedure_key, procedure = _single("trov:procedure")
+        procedure_id = None
+        if isinstance(procedure, dict) and set(procedure) == {"@id"}:
+            if isinstance(procedure["@id"], str):
+                procedure_id = procedure["@id"]
+                known_keys.add(procedure_key)
+        command_key, command = _single("trov:command")
+        if isinstance(command, str):
+            known_keys.add(command_key)
+        else:
+            command = None
         extra = {k: v for k, v in data.items() if k not in known_keys}
 
         return cls(
@@ -192,5 +223,7 @@ class TrustedResearchPerformance(TROVModel):
                 data.get("trov:contributedToArrangement")
             ),
             attributes=attributes,
+            procedure_id=procedure_id,
+            command=command,
             extra_attributes=extra,
         )

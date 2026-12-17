@@ -24,7 +24,7 @@ It uses the `Click` library to define commands and options. Here's a summary of 
 
    - `composition`: Manages compositions in the TRO. It has a subcommand `info` that gets info about the current composition.
 
-   - `performance`: Manages performances in the TRO. Subcommands: `add` (adds a performance to the TRO) and `list` (lists the performances recorded in the TRO; `-v` also shows start/end times, accessed and contributed arrangements with their mount paths, and performance attributes).
+   - `performance`: Manages performances in the TRO. Subcommands: `add` (adds a performance to the TRO; `-p` names the TRS operating procedure it followed and `--command` records the command that started it) and `list` (lists the performances recorded in the TRO; `-v` also shows start/end times, the procedure and command, accessed and contributed arrangements with their mount paths, and performance attributes).
 
    - `attribute`: Manages TRO attributes, transparency claims about the TRO as a whole, recorded under `trov:hasAttribute`. Subcommands: `add` (records an attribute, warranted as TROV says for its type: by a TRS capability of the type TROV pairs with it, found by default or named with `-w`, or, for `trov:IdentifiesAllInputData`, by the performance attributes named with `-w`) and `list` (lists the attributes with their warrants).
 
@@ -190,6 +190,23 @@ allow:
 - **A capability, performance attribute or TRO attribute has one `@type`, a
   string**, as the TRACE Specification gives it. A profile or declaration
   giving one several types, or none, is refused when it is read.
+- **Operating procedures, `trov:procedure` and `trov:command` are new in
+  TROV 0.2, and are checked.** A TRS profile may declare procedures under
+  `trov:hasOperatingProcedure`, and `performance add` records the one a
+  performance followed with `-p` and the command that started it with
+  `--command` (there is no `-c`, which is the global `--extra-context`);
+  the report shows both, and the TRS's `trov:disclaimer` and
+  `trov:limitation`. Profiles that already carried
+  `trov:hasOperatingProcedure` as a vendor key now have it checked when they
+  load: each procedure needs an `@id` that is an absolute IRI or a compact
+  IRI not under `trov`, and not a TROV term written in full, and an `@type`,
+  if given, of `trov:OperatingProcedure`; no two may share an `@id`. A
+  declaration whose procedures, or whose performance's `trov:procedure` or
+  `trov:command`, break these rules — a procedure given as a bare IRI rather
+  than a node, or a `trov:procedure` naming no procedure of the TRS, say —
+  loads but cannot be saved.
+- **`performance add` reports a missing capability or an unknown procedure
+  as an error message** rather than a traceback.
 - **`--extra-context` cannot rebind `rdf`, `rdfs`, `trov` or `schema`.**
   Rebinding `trov` made a declaration that disagreed with its own version and
   could not be read back.
@@ -211,6 +228,11 @@ allow:
     of warrants, which earlier releases could not load, now loads.
   - `TransparentResearchObject.add_attribute` and `TRO.add_attribute` record
     a TRO attribute, and `TRO.list_attributes` lists them.
+  - `TrustedResearchSystem.procedures` holds the new `OperatingProcedure`
+    models, and `TrustedResearchPerformance` gains `procedure_id` and
+    `command`. `add_performance`, on both `TransparentResearchObject` and
+    `TRO`, takes `procedure` and `command`, and refuses them in
+    `extra_attributes`, where they could previously be passed.
 
 ## Upgrading to 0.7.0
 
