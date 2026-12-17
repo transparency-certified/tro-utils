@@ -582,11 +582,14 @@ class TrustedResearchSystem(TROVModel):
             :class:`TrustedResearchSystem` instance.
 
         Raises:
-            ValueError: If the resolved identifier does not conform, if a
-                capability or operating procedure does not, or if
+            ValueError: If *profile* is not a dict, if the resolved
+                identifier does not conform, if a capability or operating
+                procedure does not, or if
                 ``trov:disclaimer`` or ``trov:limitation`` does not -- see
                 :func:`trov_fields_problem`.
         """
+        if not isinstance(profile, dict):
+            raise ValueError(f"A TRS profile is a JSON object; got {profile!r}")
         values, read = _read_trov_terms(profile)
         capabilities = [
             TRSCapability.from_profile_entry(cap)

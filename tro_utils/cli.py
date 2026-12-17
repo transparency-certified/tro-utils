@@ -1,5 +1,6 @@
 """Console script for tro_utils."""
 
+import errno
 import pathlib
 import sys
 
@@ -189,6 +190,23 @@ class _Command(_GlobalOptionsAware, click.Command):
 class _Group(_GlobalOptionsAware, click.Group):
     command_class = _Command
     group_class = type
+
+    def invoke(self, ctx):
+        """Report what the model refuses as an error message, not a traceback.
+
+        Whichever command meets them, a profile or declaration that cannot be
+        used, a rule a declaration breaks when saved, and a file that cannot
+        be read all end as ``Error: ...`` with exit status 1.
+        """
+        try:
+            return super().invoke(ctx)
+        except (click.Abort, click.exceptions.Exit):
+            # click's own control flow, which subclasses RuntimeError.
+            raise
+        except (RuntimeError, ValueError, OSError) as err:
+            if isinstance(err, OSError) and err.errno == errno.EPIPE:
+                raise  # click's main() handles a closed pipe itself
+            raise click.ClickException(str(err)) from err
 
 
 class StringOrPath(click.ParamType):
@@ -382,14 +400,11 @@ def _resolve_declaration(ctx, declaration):
 @click.pass_context
 def verify_timestamp(ctx, declaration):
     declaration = _resolve_declaration(ctx, declaration)
-    tro = _open_tro(filepath=declaration)
+    tro = TRO(filepath=declaration)
     mismatch = tro.created_with_mismatch()
     if mismatch:
         click.secho(f"Warning: {mismatch}", fg="yellow", err=True)
-    try:
-        tro.verify_timestamp()
-    except RuntimeError as err:
-        raise click.ClickException(str(err)) from err
+    tro.verify_timestamp()
 
 
 def _normalize_fingerprints(ctx, param, values):
@@ -453,17 +468,14 @@ def verify_signature(
             f"expected a .jsonld declaration, got {declaration!r}",
             param_hint="DECLARATION",
         )
-    try:
-        tro = TRO(filepath=declaration)
-        result = tro.verify_signature(
-            use_embedded_key=use_embedded_key,
-            gnupghome=gnupghome,
-            keyring=keyring,
-            fingerprints=fingerprints,
-            trs_keys=trs_keys,
-        )
-    except (RuntimeError, ValueError, OSError) as err:
-        raise click.ClickException(str(err)) from err
+    tro = TRO(filepath=declaration)
+    result = tro.verify_signature(
+        use_embedded_key=use_embedded_key,
+        gnupghome=gnupghome,
+        keyring=keyring,
+        fingerprints=fingerprints,
+        trs_keys=trs_keys,
+    )
 
     if result.key_missing and result.used_embedded_key:
         raise click.ClickException(
@@ -632,7 +644,7 @@ def verify_package(ctx, declaration, package, arrangement_id, subpath, verbose):
         )
     declaration = _resolve_declaration(ctx, declaration)
     subpath = subpath if subpath else None
-    tro = _open_tro(filepath=declaration)
+    tro = TRO(filepath=declaration)
     if not arrangement_id:
         arrangements = [a["@id"] for a in tro.list_arrangements()]
     else:
@@ -843,7 +855,7 @@ def add(ctx, directory, ignore_dir, comment, from_snapshot, hash_algorithms):
     tro_creator = ctx.params.get("tro_creator")
     tro_creator_type = ctx.params.get("tro_creator_type")
     extra_context = ctx.params.get("extra_context") or []
-    tro = _open_tro(
+    tro = TRO(
         filepath=declaration,
         gpg_fingerprint=gpg_fingerprint,
         gpg_passphrase=gpg_passphrase,
@@ -854,42 +866,15 @@ def add(ctx, directory, ignore_dir, comment, from_snapshot, hash_algorithms):
         tro_description=tro_description,
         extra_context=extra_context or None,
     )
-    try:
-        if from_snapshot:
-            tro.add_arrangement_from_snapshot(from_snapshot, comment=comment)
-        else:
-            tro.add_arrangement(
-                directory, ignore_dirs=ignore_dir, comment=comment, hasher=hasher
-            )
-    except ValueError as e:
-        # Hashes that cannot be compared with the composition, or that
-        # conflict with it (e.g. a different HMAC key).  Nothing is saved.
-        raise click.ClickException(str(e))
-    _save(tro)
-
-
-def _open_tro(**kwargs):
-    """Return ``TRO(**kwargs)``, reporting a profile or declaration it cannot
-    use as an error message rather than a traceback.
-
-    Building one loads the TRS profile, which refuses one that does not
-    conform (``ValueError``), and the declaration, which refuses one it
-    cannot read (``RuntimeError``); a malformed ``--extra-context`` is
-    refused too.
-    """
-    try:
-        return TRO(**kwargs)
-    except (RuntimeError, ValueError) as err:
-        raise click.ClickException(str(err)) from err
-
-
-def _save(tro):
-    """Save *tro*, reporting a rule the declaration breaks as an error
-    message; nothing is written."""
-    try:
-        tro.save()
-    except ValueError as err:
-        raise click.ClickException(str(err)) from err
+    # Hashes that cannot be compared with the composition, or that conflict
+    # with it (e.g. a different HMAC key), are refused; nothing is saved.
+    if from_snapshot:
+        tro.add_arrangement_from_snapshot(from_snapshot, comment=comment)
+    else:
+        tro.add_arrangement(
+            directory, ignore_dirs=ignore_dir, comment=comment, hasher=hasher
+        )
+    tro.save()
 
 
 def _load_existing_tro(declaration, **kwargs):
@@ -899,7 +884,7 @@ def _load_existing_tro(declaration, **kwargs):
             "--declaration is required. It is a global option, so it goes "
             "before the command: tro-utils --declaration FILE COMMAND ..."
         )
-    tro = _open_tro(filepath=declaration, **kwargs)
+    tro = TRO(filepath=declaration, **kwargs)
     if not pathlib.Path(tro.tro_filename).exists():
         raise click.ClickException(
             f"Declaration file '{tro.tro_filename}' does not exist."
@@ -933,12 +918,9 @@ def sign(ctx):
         gpg_passphrase=gpg_passphrase,
         profile=profile,
     )
-    try:
-        # Saves the declaration before signing it, so a rule it breaks is
-        # reported here too.
-        tro.request_timestamp()
-    except (RuntimeError, ValueError) as err:
-        raise click.ClickException(str(err)) from err
+    # Saves the declaration before signing it, so a rule it breaks is
+    # reported here too.
+    tro.request_timestamp()
 
 
 @cli.command(help="Generate a report of the TRO", name="report")
@@ -1039,27 +1021,24 @@ def performance_add(
     gpg_passphrase = ctx.params.get("gpg_passphrase")
     profile = ctx.params.get("profile")
     extra_context = ctx.params.get("extra_context") or []
-    tro = _open_tro(
+    tro = TRO(
         filepath=declaration,
         gpg_fingerprint=gpg_fingerprint,
         gpg_passphrase=gpg_passphrase,
         profile=profile,
         extra_context=extra_context or None,
     )
-    try:
-        tro.add_performance(
-            start,
-            end,
-            comment=comment,
-            accessed_arrangement=[_parse_arrangement_ref(v) for v in accessed] or None,
-            modified_arrangement=[_parse_arrangement_ref(v) for v in modified] or None,
-            attrs=attribute,
-            procedure=procedure,
-            command=command,
-        )
-    except ValueError as err:
-        raise click.ClickException(str(err)) from err
-    _save(tro)
+    tro.add_performance(
+        start,
+        end,
+        comment=comment,
+        accessed_arrangement=[_parse_arrangement_ref(v) for v in accessed] or None,
+        modified_arrangement=[_parse_arrangement_ref(v) for v in modified] or None,
+        attrs=attribute,
+        procedure=procedure,
+        command=command,
+    )
+    tro.save()
 
 
 @performance.command(name="list", help="List performances recorded in the TRO")
@@ -1124,11 +1103,8 @@ def attribute_add(ctx, attribute_type, warranted_by):
         ctx.params.get("declaration"),
         extra_context=ctx.params.get("extra_context") or None,
     )
-    try:
-        tro.add_attribute(attribute_type, warranted_by=list(warranted_by) or None)
-    except ValueError as err:
-        raise click.ClickException(str(err)) from err
-    _save(tro)
+    tro.add_attribute(attribute_type, warranted_by=list(warranted_by) or None)
+    tro.save()
 
 
 @attribute.command(name="list", help="List the attributes recorded for the TRO")

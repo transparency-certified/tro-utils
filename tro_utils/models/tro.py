@@ -988,11 +988,17 @@ class TransparentResearchObject(TROVModel):
             :class:`TransparentResearchObject` instance.
 
         Raises:
-            RuntimeError: If the vocabulary version is not
-                :data:`TROV_VOCABULARY_VERSION`, or the ``trov`` prefix is not
-                its namespace.
+            RuntimeError: If *data* has no ``@graph`` holding the TRO node, if
+                the vocabulary version is not :data:`TROV_VOCABULARY_VERSION`,
+                or if the ``trov`` prefix is not its namespace.
         """
-        graph = data["@graph"][0]
+        graph = data.get("@graph") if isinstance(data, dict) else None
+        if not (isinstance(graph, list) and graph and isinstance(graph[0], dict)):
+            raise RuntimeError(
+                "Your TRO is not a TRO declaration: it needs an @graph whose "
+                "first node is the TRO."
+            )
+        graph = graph[0]
 
         raw_context = data.get("@context", {})
         if isinstance(raw_context, list):
