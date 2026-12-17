@@ -13,7 +13,7 @@ from .models.arrangement import ArtifactArrangement
 from .models.composition import ArtifactComposition
 from .models.hashing import DEFAULT_ALGORITHMS, SUPPORTED_ALGORITHMS, Hasher, is_keyed
 from .models.tro import validate_extra_context
-from .models.vocabulary import compact_trov
+from .models.vocabulary import compact_trov, reference_id
 from .replication_package import ReplicationPackage
 from .tro_utils import TRO, normalize_fingerprint
 
@@ -989,30 +989,57 @@ def generate_report(ctx, template, output):
     multiple=True,
     help="Modified arrangement: ARRANGEMENT_ID or ARRANGEMENT_ID:MOUNT_PATH. May be repeated.",
 )
+@click.option(
+    "--procedure",
+    "-p",
+    type=click.STRING,
+    required=False,
+    help=(
+        "@id of the TRS operating procedure the performance followed; the "
+        "TRS must declare it under trov:hasOperatingProcedure."
+    ),
+)
+@click.option(
+    # No -c: that is the global --extra-context, and taking it here would
+    # record what was meant as context as the command.
+    "--command",
+    type=click.STRING,
+    required=False,
+    help="The command that started the performance, as one string.",
+)
 @click.pass_context
-def performance_add(ctx, comment, start, end, attribute, accessed, modified):
+def performance_add(
+    ctx, comment, start, end, attribute, accessed, modified, procedure, command
+):
     ctx = ctx.parent.parent
     declaration = ctx.params.get("declaration")
     gpg_fingerprint = ctx.params.get("gpg_fingerprint")
     gpg_passphrase = ctx.params.get("gpg_passphrase")
     profile = ctx.params.get("profile")
     extra_context = ctx.params.get("extra_context") or []
-    tro = TRO(
-        filepath=declaration,
-        gpg_fingerprint=gpg_fingerprint,
-        gpg_passphrase=gpg_passphrase,
-        profile=profile,
-        extra_context=extra_context or None,
-    )
-    tro.add_performance(
-        start,
-        end,
-        comment=comment,
-        accessed_arrangement=[_parse_arrangement_ref(v) for v in accessed] or None,
-        modified_arrangement=[_parse_arrangement_ref(v) for v in modified] or None,
-        attrs=attribute,
-    )
-    tro.save()
+    try:
+        # Inside the try: building a new declaration loads the profile,
+        # which refuses a malformed operating procedure.
+        tro = TRO(
+            filepath=declaration,
+            gpg_fingerprint=gpg_fingerprint,
+            gpg_passphrase=gpg_passphrase,
+            profile=profile,
+            extra_context=extra_context or None,
+        )
+        tro.add_performance(
+            start,
+            end,
+            comment=comment,
+            accessed_arrangement=[_parse_arrangement_ref(v) for v in accessed] or None,
+            modified_arrangement=[_parse_arrangement_ref(v) for v in modified] or None,
+            attrs=attribute,
+            procedure=procedure,
+            command=command,
+        )
+        tro.save()
+    except ValueError as err:
+        raise click.ClickException(str(err)) from err
 
 
 @performance.command(name="list", help="List performances recorded in the TRO")
@@ -1026,6 +1053,12 @@ def list_performance(ctx, verbose):
             continue
         print(f"  - Started: {p.get('trov:startedAtTime', 'n/a')}")
         print(f"  - Ended: {p.get('trov:endedAtTime', 'n/a')}")
+        # As the model reads them: one that is malformed is not shown.
+        procedure = reference_id(p.get("trov:procedure"))
+        if procedure is not None:
+            print(f"  - Procedure: {procedure}")
+        if isinstance(p.get("trov:command"), str):
+            print(f"  - Command: {p['trov:command']}")
         for label, key in (
             ("Accessed", "trov:accessedArrangement"),
             ("Contributed to", "trov:contributedToArrangement"),

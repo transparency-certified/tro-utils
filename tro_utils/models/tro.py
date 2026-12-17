@@ -28,6 +28,7 @@ from .performance import (
 )
 from .trs import (
     TrustedResearchSystem,
+    duplicate_procedure_id,
     iri_prefix,
     validate_capability_id,
     validate_trs_id,
@@ -243,9 +244,10 @@ class TransparentResearchObject(TROVModel):
             ValueError: If the TRS ``@id``, a capability ``@id``, or a
                 performance attribute's ``trov:warrantedBy`` does not conform,
                 if a capability or attribute has a ``trov:`` type TROV does
-                not define for it, if the extra context rebinds a reserved
-                prefix, or the creator claims the TRS ``@id`` for another
-                agent.  See
+                not define for it, if an operating procedure does not
+                conform or a performance's ``trov:procedure`` names none of
+                the TRS's, if the extra context rebinds a reserved prefix, or
+                the creator claims the TRS ``@id`` for another agent.  See
                 :func:`~tro_utils.models.trs.validate_trs_id` and
                 :func:`~tro_utils.models.trs.validate_capability_id`.
         """
@@ -254,6 +256,7 @@ class TransparentResearchObject(TROVModel):
         self._validate_trov_types()
         self._validate_performance_attribute_warrants()
         self._validate_attribute_warrants()
+        self._validate_procedures()
         validate_extra_context(self.extra_context)
         self._validate_creator()
         # The signature covers the LF-terminated serialization, so keep it
@@ -383,6 +386,8 @@ class TransparentResearchObject(TROVModel):
         modified_arrangement: "str | tuple[str, str | None] | list[str | tuple[str, str | None]] | None" = None,
         attrs: list | None = None,
         extra_attributes: dict[str, Any] | None = None,
+        procedure: str | None = None,
+        command: str | None = None,
     ) -> TrustedResearchPerformance:
         """Record a new performance (execution run).
 
@@ -401,13 +406,19 @@ class TransparentResearchObject(TROVModel):
                 string values) to record as performance attributes.
             extra_attributes: Additional raw key/value pairs to merge into the
                 performance JSON-LD (for forward compatibility).
+            procedure: The ``@id`` of the TRS's operating procedure the
+                performance followed, recorded as ``trov:procedure``.
+            command: The command that started the performance, as one
+                string, recorded as ``trov:command``.
 
         Returns:
             The newly created :class:`TrustedResearchPerformance`.
 
         Raises:
-            ValueError: If a referenced arrangement does not exist, or if a
-                required TRS capability is missing.
+            ValueError: If a referenced arrangement does not exist, if a
+                required TRS capability is missing, if *procedure* is not an
+                operating procedure of the TRS, or if *command* is not a
+                string.
         """
         from tro_utils import (
             TRPAttribute,
@@ -426,6 +437,18 @@ class TransparentResearchObject(TROVModel):
             if isinstance(value, (str, tuple)):
                 value = [value]
             return [item if isinstance(item, tuple) else (item, None) for item in value]
+
+        for key in extra_attributes:
+            # However it is written, or it would stand beside the checked one.
+            term = compact_trov(key)
+            if term in ("trov:procedure", "trov:command"):
+                raise ValueError(
+                    f"Give {term} as {term[len('trov:'):]}, not in extra_attributes"
+                )
+        if procedure is not None:
+            procedure = self._resolve_procedure(procedure)
+        if command is not None and not isinstance(command, str):
+            raise ValueError(f"trov:command is one string; got {command!r}")
 
         accessed_refs = _normalise_refs(accessed_arrangement)
         modified_refs = _normalise_refs(modified_arrangement)
@@ -508,6 +531,8 @@ class TransparentResearchObject(TROVModel):
             accessed_arrangements=accessed_bindings,
             contributed_to_arrangements=modified_bindings,
             attributes=performance_attributes,
+            procedure_id=procedure,
+            command=command,
         )
 
         if extra_attributes:
@@ -600,6 +625,78 @@ class TransparentResearchObject(TROVModel):
         )
         self.attributes.append(attribute)
         return attribute
+
+    def _resolve_procedure(self, procedure: str) -> str:
+        """Return the ``@id`` of the TRS's operating procedure *procedure*.
+
+        A procedure ``@id`` is never a TROV term, so it has one spelling
+        and is matched as written.
+
+        Raises:
+            ValueError: If the TRS declares no such procedure.
+        """
+        for declared in self.trs.procedures:
+            if declared.procedure_id == procedure:
+                return declared.procedure_id
+        raise ValueError(
+            f"{procedure!r} is not an operating procedure of the TRS; it "
+            f"declares {[p.procedure_id for p in self.trs.procedures]}"
+        )
+
+    def _validate_procedures(self) -> None:
+        """Check the TRS's operating procedures, and each performance's
+        ``trov:procedure`` and ``trov:command``, as :meth:`add_performance`
+        does.
+
+        A loaded declaration with a malformed procedure, two procedures
+        with one ``@id``, a ``trov:procedure`` that is not a reference to
+        one the TRS declares, or a ``trov:command`` that is not one string
+        loads, but is not written back out as it is.
+
+        Raises:
+            ValueError: If any of these does not conform.
+        """
+        if self.trs.unreadable_procedures:
+            raise ValueError(
+                f"trov:hasOperatingProcedure entry "
+                f"{self.trs.unreadable_procedures[0]!r} is not a node, such as "
+                f'{{"@id": "https://trs.example.org/procedure", '
+                f'"@type": "trov:OperatingProcedure"}}'
+            )
+        for procedure in self.trs.procedures:
+            procedure.validate()
+        duplicate = duplicate_procedure_id(self.trs.procedures)
+        if duplicate is not None:
+            raise ValueError(
+                f"The TRS declares operating procedure {duplicate!r} more than once"
+            )
+        for performance in self.performances:
+            typed = {
+                "trov:procedure": performance.procedure_id,
+                "trov:command": performance.command,
+            }
+            extra = performance.extra_attributes
+            for term, value in typed.items():
+                # Left in extra_attributes by from_jsonld: malformed, or
+                # given both as a trov: name and in full.
+                keys = [k for k in extra if compact_trov(k) == term]
+                if not keys:
+                    continue
+                if value is not None or len(keys) > 1:
+                    problem = "is given more than once"
+                elif term == "trov:procedure":
+                    problem = (
+                        f"value {extra[keys[0]]!r} is not one reference, such "
+                        f'as {{"@id": "https://trs.example.org/procedure"}}'
+                    )
+                else:
+                    problem = f"value {extra[keys[0]]!r} is not one string"
+                raise ValueError(f"{performance.performance_id}: {term} {problem}")
+            if performance.procedure_id is not None:
+                try:
+                    self._resolve_procedure(performance.procedure_id)
+                except ValueError as err:
+                    raise ValueError(f"{performance.performance_id}: {err}") from err
 
     def _capability_ids_of_type(self, capability_type: str) -> list[str]:
         """Return the ``@id`` of each TRS capability of *capability_type*,

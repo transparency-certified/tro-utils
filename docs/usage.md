@@ -66,6 +66,34 @@ The TRS is a `schema:Organization`, so schema.org properties describe it.
 `schema:name` and `schema:description` map onto typed fields; every other key,
 schema.org or vendor-specific, is carried through to the declaration verbatim.
 
+A profile may also declare the operating procedures the TRS follows, which a
+performance can then name with `performance add --procedure`:
+
+```json
+"trov:hasOperatingProcedure": [
+  {
+    "@id": "https://wholetale.org/procedures/isolated-run",
+    "@type": "trov:OperatingProcedure",
+    "rdfs:label": "Isolated run",
+    "rdfs:comment": "Runs the command in a container with no network.",
+    "rdfs:seeAlso": { "@id": "https://docs.wholetale.org/isolated-run" }
+  }
+]
+```
+
+Like a capability, a procedure belongs to the TRS, so its `@id` is required and
+must be an absolute IRI, or a compact IRI whose prefix is not `trov`, and not a
+TROV term written in full; no two procedures may share one. `@type` may be
+omitted; if given, it must be `trov:OperatingProcedure`. `rdfs:label` and
+`rdfs:comment` are one string each, and `rdfs:seeAlso` one reference. A profile
+breaking any of this is refused when it loads.
+
+`trov:disclaimer` (what the TRS does not claim, as one string) and
+`trov:limitation` (what it does not enforce or record, one value per
+limitation) are carried through as written and shown in the report. TROV
+defines both, but the TRACE Specification does not describe them yet, so
+tro-utils does not check them.
+
 A bare relative reference such as `"trs"` does not qualify — it resolves
 against whichever document happens to contain it — and is rejected rather than
 silently replaced. When the profile states no `@id`, its `schema:url` is used if
@@ -185,11 +213,23 @@ tro-utils [GLOBAL OPTIONS] composition info [-v]
 Shows artifacts in the current composition with their MIME type and hash.
 
 ```
-tro-utils [GLOBAL OPTIONS] performance add [-m COMMENT] [-s START] [-e END] [-a ATTRIBUTE] [-A ACCESSED] [-M CONTRIBUTED]
+tro-utils [GLOBAL OPTIONS] performance add [-m COMMENT] [-s START] [-e END] [-a ATTRIBUTE] [-A ACCESSED] [-M CONTRIBUTED] [-p PROCEDURE] [--command COMMAND]
 tro-utils [GLOBAL OPTIONS] performance list [-v]
 ```
 `add` records a `TrustedResearchPerformance` entry in the TRO; `list` lists the recorded
 performances.
+`-p` records, as `trov:procedure`, the `@id` of the operating procedure the performance
+followed, which the TRS must declare under `trov:hasOperatingProcedure`. `--command` records, as
+`trov:command`, the command that started the performance, as one string. It has no
+short form: `-c` is the global `--extra-context`.
+
+```bash
+tro-utils --declaration my.jsonld performance add \
+  -m "Processing run" \
+  -p https://wholetale.org/procedures/isolated-run \
+  --command "python run.py --seed 1"
+```
+
 `-A` and `-M` can be repeated to reference multiple input or output arrangements:
 
 ```bash
@@ -200,14 +240,16 @@ tro-utils --declaration my.jsonld performance add \
 ```
 
 `performance list` prints one line per performance; `-v` adds the start and end times, the
-accessed and contributed arrangements (with their mount paths, if bound), and the
-performance attributes:
+procedure and command, the accessed and contributed arrangements (with their mount paths,
+if bound), and the performance attributes:
 
 ```
 $ tro-utils --declaration my.jsonld performance list -v
 Performance(id=trp/0): Processing run
   - Started: 2024-03-01T09:22:01+00:00
   - Ended: 2024-03-02T10:00:11+00:00
+  - Procedure: https://wholetale.org/procedures/isolated-run
+  - Command: python run.py --seed 1
   - Accessed:
     - arrangement/0 (bound to /mnt/input)
   - Contributed to:

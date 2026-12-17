@@ -5,7 +5,7 @@ from .agent import Agent, ORGANIZATION, PERSON
 from .artifact import ResearchArtifact
 from .composition import ArtifactComposition, CompositionFingerprint
 from .arrangement import ArtifactArrangement, ArtifactLocation
-from .trs import TrustedResearchSystem, TRSCapability
+from .trs import OperatingProcedure, TrustedResearchSystem, TRSCapability
 from .tsa import TimeStampingAuthority
 from .attribute import TROAttribute
 from .performance import (
@@ -27,6 +27,7 @@ __all__ = [
     "ArtifactLocation",
     "TrustedResearchSystem",
     "TRSCapability",
+    "OperatingProcedure",
     "TimeStampingAuthority",
     "TROAttribute",
     "TrustedResearchPerformance",

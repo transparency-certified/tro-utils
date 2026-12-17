@@ -34,6 +34,23 @@ def compact_trov(value: Any) -> Any:
     return value
 
 
+def as_list(value: Any) -> list[Any]:
+    """Return a JSON-LD value that may be one item or an array as a list."""
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def reference_id(value: Any) -> str | None:
+    """Return the ``@id`` of *value* if it is one reference, a node such as
+    ``{"@id": "https://..."}`` with nothing else in it, and ``None``
+    otherwise."""
+    if isinstance(value, dict) and set(value) == {"@id"}:
+        if isinstance(value["@id"], str):
+            return value["@id"]
+    return None
+
+
 def is_trov_term(value: Any) -> bool:
     """Return whether *value* names a TROV term, under any version's
     namespace, as a ``trov:`` compact IRI or in full."""

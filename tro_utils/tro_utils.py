@@ -14,11 +14,12 @@ import importlib.resources
 import json
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
 
-from jinja2 import Template
+from jinja2 import Environment
 import graphviz
 
 from . import __version__, tsa
@@ -26,7 +27,7 @@ from .models import TransparentResearchObject
 from .models.tro import GPG_SIGNING, validate_extra_context
 from .models.agent import ORGANIZATION, Agent
 from .models.trs import TrustedResearchSystem
-from .models.vocabulary import compact_trov
+from .models.vocabulary import as_list, compact_trov
 from .trs_keys import TRSKeyList, normalize_fingerprint
 
 #: TRACE logo shown in report headers, bundled so reports don't depend on a
@@ -40,6 +41,109 @@ GPG_HOME = os.environ.get("GPG_HOME")
 # A key gpg fetches by itself, from a key server or a URL in the signature,
 # is found by the fingerprint the signer chose, so it vouches for nothing.
 _VERIFY_OPTIONS = ["--no-auto-key-retrieve"]
+
+
+def _literal_text(item):
+    """Return the text of one JSON-LD value: a plain literal, a value object
+    such as ``{"@value": "...", "@language": "en"}``, or a reference
+    ``{"@id": "..."}``, shown by its ``@id``."""
+    if isinstance(item, dict):
+        for key in ("@value", "@id"):
+            if key in item:
+                return str(item[key])
+    return str(item)
+
+
+def _literal_texts(value):
+    """Return the text of each value of a property that may hold one value
+    or an array of them, leaving out blank ones; see :func:`_literal_text`."""
+    texts = (_literal_text(item) for item in as_list(value))
+    return [text for text in texts if text.strip()]
+
+
+def _label(value):
+    """Return the text of an ``rdfs:label`` or ``rdfs:comment``, its values
+    joined, or ``None`` if it has none or only blank ones."""
+    return "; ".join(_literal_texts(value)) or None
+
+
+# Every ASCII punctuation character may be backslash-escaped in CommonMark,
+# and then stands for itself.
+_MARKDOWN_PUNCTUATION = re.compile(r"""([!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])""")
+
+
+def _one_line(text):
+    """Return *text* with its lines joined by spaces."""
+    return " ".join(str(text).splitlines())
+
+
+def _table_cell(value):
+    """Return *value* as text for a table cell: one line, ``|`` escaped.
+
+    The ``cell`` filter in report templates.  GFM splits a row on ``|``
+    before reading anything else, even inside a code span, so this applies
+    to text in every cell.
+    """
+    return _one_line(value).replace("|", "\\|")
+
+
+def _markdown_text(value):
+    """Return *value* as Markdown that shows it as written, on one line.
+
+    The ``md`` filter in report templates, for text the TRS supplies, which
+    must not become a heading, a list, a link, a code block or HTML.
+    """
+    lines = (line.strip() for line in str(value).splitlines())
+    text = " ".join(line for line in lines if line)
+    return _MARKDOWN_PUNCTUATION.sub(r"\\\1", text)
+
+
+def _code_span(value):
+    """Return *value* as a code span in a table cell.
+
+    The ``code`` filter in report templates.  The span is fenced by a
+    backtick run longer than any in *value*, so none of them ends it, and
+    padded when CommonMark would otherwise strip a space from each end.
+
+    A backslash before a ``|``, as in ``grep 'a\\|b'``, cannot be written
+    in a code span every GFM renderer reads alike: some take the escaped
+    ``\\\\|`` as a backslash and then the end of the cell.  Such text is
+    written as an HTML ``<code>`` element instead, its pipes as ``&#124;``.
+    """
+    if re.search(r"\\\|", str(value)):
+        code = _MARKDOWN_PUNCTUATION.sub(
+            lambda m: "&#124;" if m[1] == "|" else "\\" + m[1], _one_line(value)
+        )
+        return f"<code>{code}</code>"
+    text = _table_cell(value)
+    longest = max(map(len, re.findall("`+", text)), default=0)
+    fence = "`" * (longest + 1)
+    if longest or (text[:1] == text[-1:] == " " and text.strip()):
+        return f"{fence} {text} {fence}"
+    return f"{fence}{text}{fence}"
+
+
+def _link_target(value):
+    """Return *value* for a link destination in angle brackets, ``<...>``,
+    in a table cell.
+
+    The ``link_target`` filter in report templates.
+    """
+    escaped = re.sub(r"([\\<>])", r"\\\1", str(value))
+    return _table_cell(escaped)
+
+
+def _report_environment():
+    """Return the Jinja environment report templates are rendered in, with
+    the ``cell``, ``code``, ``link_target`` and ``md`` filters."""
+    env = Environment()
+    env.filters.update(
+        cell=_table_cell,
+        code=_code_span,
+        link_target=_link_target,
+        md=_markdown_text,
+    )
+    return env
 
 
 def _kill_gpg_agent(gnupghome):
@@ -701,6 +805,8 @@ class TRO:
         modified_arrangement=None,  # str | (str, str|None) | list[...] | None
         attrs=None,
         extra_attributes=None,
+        procedure=None,
+        command=None,
     ):
         self._model.add_performance(
             start_time=start_time,
@@ -710,6 +816,8 @@ class TRO:
             modified_arrangement=modified_arrangement,
             attrs=attrs,
             extra_attributes=extra_attributes,
+            procedure=procedure,
+            command=command,
         )
 
     # ------------------------------------------------------------------
@@ -784,6 +892,24 @@ class TRO:
                 else:
                     arrangements[keys[n]]["artifacts"][location]["status"] = "Created"
 
+        procedures = [
+            {
+                "id": procedure.procedure_id,
+                "label": _label(procedure.label),
+                "comment": _label(procedure.comment),
+                "see_also": procedure.see_also_id,
+            }
+            for procedure in self._model.trs.procedures
+        ]
+        # A performance's procedure is shown by its label, when it has one.
+        # Procedure ids are read unchecked, so one that is not a string is
+        # skipped.
+        procedure_names = {
+            procedure["id"]: procedure["label"]
+            for procedure in procedures
+            if isinstance(procedure["id"], str) and procedure["label"]
+        }
+
         data = {
             **graph,
             # A creator that is the TRS is only referenced by @id in the
@@ -805,6 +931,10 @@ class TRO:
                         for ref in perf.contributed_to_arrangements
                     ],
                     "description": perf.comment,
+                    "procedure": procedure_names.get(
+                        perf.procedure_id, perf.procedure_id
+                    ),
+                    "command": perf.command,
                 }
                 for perf in self._model.performances
             ],
@@ -813,6 +943,15 @@ class TRO:
                 {"type": compact_trov(cap.capability_type), "id": cap.capability_id}
                 for cap in self._model.trs.capabilities
             ],
+            "procedures": procedures,
+            # TROV terms the TRACE Specification does not describe yet, so
+            # their form is not checked; any value is shown as text.
+            "disclaimer": _literal_texts(
+                self._model.trs.extra_fields.get("trov:disclaimer")
+            ),
+            "limitations": _literal_texts(
+                self._model.trs.extra_fields.get("trov:limitation")
+            ),
             "attributes": [
                 {
                     "type": compact_trov(attr.attribute_type),
@@ -823,7 +962,7 @@ class TRO:
         }
 
         with open(template) as file_:
-            template = Template(file_.read())
+            template = _report_environment().from_string(file_.read())
 
         with open(report, "w") as fh:
             fh.write(template.render(tro=data))
