@@ -34,6 +34,12 @@ def compact_trov(value: Any) -> Any:
     return value
 
 
+def is_trov_term(value: Any) -> bool:
+    """Return whether *value* names a TROV term, under any version's
+    namespace, as a ``trov:`` compact IRI or in full."""
+    return isinstance(value, str) and value.startswith(("trov:", _TROV_NAMESPACE_ROOT))
+
+
 def single_type(
     node: dict[str, Any], role: str, error: type[Exception] = ValueError
 ) -> str:
@@ -78,8 +84,7 @@ def validate_trov_types(value: str, defined: Any, role: str) -> None:
     Raises:
         ValueError: If *value* is a TROV term not one of *defined*.
     """
-    compact = compact_trov(value)
-    if compact.startswith(("trov:", _TROV_NAMESPACE_ROOT)) and compact not in defined:
+    if is_trov_term(value) and compact_trov(value) not in defined:
         raise ValueError(
             f"{value!r} is not a {role} type TROV "
             f"{TROV_VOCABULARY_VERSION} defines; it defines "

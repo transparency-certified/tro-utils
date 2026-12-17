@@ -641,3 +641,109 @@ class TestPerformanceAttributeWarrantsOnSave:
         ] = "ex:Audited"
 
         TransparentResearchObject.from_jsonld(jld).save(tmp_path / "tro.jsonld")
+
+
+class TestWarrantsAlongsideTheFittingOne:
+    """At least one warrant must be the one TROV names; extra warrants TROV
+    rules out are refused, and ones it says nothing about are allowed."""
+
+    def _tro(self):
+        tro = _make_tro()
+        tro.trs.capabilities += [
+            TRSCapability("trov:CanExcludeInputs", "trov:CanExcludeInputs"),
+            TRSCapability("trov:CanExcludeOutputs", "trov:CanExcludeOutputs"),
+            TRSCapability("https://trs.example.org/archive", "ex:CanArchive"),
+        ]
+        return tro
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            "https://example.com/something/something",
+            "https://trs.example.org/archive",
+        ],
+    )
+    def test_outside_or_custom_extra_is_allowed(self, extra):
+        attr = self._tro().add_attribute(
+            TROAttributeType.EXCLUDE_INPUT,
+            warranted_by=["trov:CanExcludeInputs", extra],
+        )
+        assert attr.warranted_by_ids == ["trov:CanExcludeInputs", extra]
+
+    def test_capability_of_another_trov_type_is_refused(self):
+        with pytest.raises(ValueError, match="'trov:CanExcludeOutputs' is not a"):
+            self._tro().add_attribute(
+                TROAttributeType.EXCLUDE_INPUT,
+                warranted_by=["trov:CanExcludeInputs", "trov:CanExcludeOutputs"],
+            )
+
+    @pytest.mark.parametrize(
+        "warrants",
+        [
+            ["https://example.com/something/something"],
+            ["https://trs.example.org/archive"],
+        ],
+    )
+    def test_a_fitting_warrant_is_required(self, warrants):
+        with pytest.raises(
+            ValueError, match="needs a 'trov:CanExcludeInputs' capability"
+        ):
+            self._tro().add_attribute(
+                TROAttributeType.EXCLUDE_INPUT, warranted_by=warrants
+            )
+
+    def test_identifies_all_input_data_needs_a_performance_attribute(self):
+        with pytest.raises(ValueError, match="needs a performance attribute"):
+            self._tro().add_attribute(
+                TROAttributeType.IDENTIFIES_ALL_INPUT,
+                warranted_by=["https://example.com/something/something"],
+            )
+
+    def test_identifies_all_input_data_with_outside_extra(self):
+        attr = self._tro().add_attribute(
+            TROAttributeType.IDENTIFIES_ALL_INPUT,
+            warranted_by=["trp/0/attribute/0", "https://example.com/audit"],
+        )
+        assert attr.warranted_by_ids == [
+            "trp/0/attribute/0",
+            "https://example.com/audit",
+        ]
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            "trov:CanExcludeInputsElsewhere",
+            TROV + "CanExcludeOutputs#not-here",
+            "trp/9/attribute/0",
+        ],
+    )
+    def test_reference_naming_nothing_here_is_refused(self, extra):
+        """A TROV term, or a relative @id, names no resource outside."""
+        with pytest.raises(ValueError, match="neither a capability"):
+            self._tro().add_attribute(
+                TROAttributeType.EXCLUDE_INPUT,
+                warranted_by=["trov:CanExcludeInputs", extra],
+            )
+
+    def test_same_rules_on_save(self, tmp_path):
+        tro = self._tro()
+        tro.add_attribute(
+            TROAttributeType.EXCLUDE_INPUT,
+            warranted_by=["trov:CanExcludeInputs", "https://example.com/x"],
+        )
+        tro.save(tmp_path / "tro.jsonld")
+
+        tro.attributes[0].warranted_by_ids.append("trov:CanExcludeOutputs")
+        with pytest.raises(ValueError, match="tro/attribute/0: .*is not a"):
+            tro.save(tmp_path / "tro.jsonld")
+
+    def test_custom_type_may_take_a_performance_attribute(self, tmp_path):
+        jld = self._tro().to_jsonld()
+        jld["@graph"][0]["trov:hasAttribute"] = [
+            {
+                "@id": "tro/attribute/0",
+                "@type": "ex:Claim",
+                "trov:warrantedBy": {"@id": "trp/0/attribute/0"},
+            }
+        ]
+        TransparentResearchObject.from_jsonld(jld).save(tmp_path / "tro.jsonld")

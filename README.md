@@ -169,18 +169,24 @@ allow:
   `trov:CodeIncludedInTROPackage`) describe the TRO as a whole, and TROV does
   not allow them on a performance; tro-checks reports a declaration carrying
   one. Record them with the new `attribute add`, which puts them under
-  `trov:hasAttribute`.
+  `trov:hasAttribute`. `trov:RequiredInputDataExistsBeforeRun` and
+  `trov:InternetAccessDetection` are gone, as no version of TROV defines them.
 - **A claim must be warranted as TROV says, or the declaration cannot be
   saved.** A performance attribute must be warranted by a TRS capability of
   the type TROV pairs with it (`trov:InternetAccessRecording` by a
   `trov:CanRecordInternetAccess` capability), which `performance add` already
-  required. A TRO attribute must be warranted by a capability of the type
-  TROV pairs with it, or, for `trov:IdentifiesAllInputData`, by performance
-  attributes. A loaded declaration that breaks this — or has an empty
-  `trov:warrantedBy`, or a warrant naming nothing in the declaration — loads
-  but cannot be saved.
-  `trov:RequiredInputDataExistsBeforeRun` and `trov:InternetAccessDetection`
-  are gone, as no version of TROV defines them.
+  required. A TRO attribute needs, among its warrants, a capability of the
+  type TROV pairs with it, or, for `trov:IdentifiesAllInputData`, a
+  performance attribute. Other warrants may stand alongside if TROV says
+  nothing about them — a resource outside the declaration named by an
+  absolute IRI, or a capability or performance attribute of the TRS's own
+  type — but not if it rules them out: `trov:InputsExcluded` may be warranted
+  by `["trov:CanExcludeInputs", "https://example.com/policy"]`, not by
+  `["trov:CanExcludeInputs", "trov:CanExcludeOutputs"]`. The TRACE
+  Specification allows several warrants without saying whether each must
+  fit; this is tro-utils' reading. A loaded declaration that breaks these
+  rules — or has an empty `trov:warrantedBy`, or a warrant naming nothing in
+  the declaration and nothing outside it — loads but cannot be saved.
 - **A capability, performance attribute or TRO attribute has one `@type`, a
   string**, as the TRACE Specification gives it. A profile or declaration
   giving one several types, or none, is refused when it is read.

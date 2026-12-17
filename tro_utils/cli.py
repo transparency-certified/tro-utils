@@ -1054,10 +1054,12 @@ def list_performance(ctx, verbose):
     required=False,
     multiple=True,
     help=(
-        "@id of what warrants the claim: a TRS capability of the type TROV "
-        "pairs with ATTRIBUTE_TYPE or, for trov:IdentifiesAllInputData, a "
-        "performance attribute. May be repeated. Default: the TRS capability "
-        "of the paired type; trov:IdentifiesAllInputData has none."
+        "@id of what warrants the claim. One must be a TRS capability of the "
+        "type TROV pairs with ATTRIBUTE_TYPE or, for "
+        "trov:IdentifiesAllInputData, a performance attribute; others may be "
+        "resources outside the declaration. May be repeated. Default: the "
+        "TRS capability of the paired type; trov:IdentifiesAllInputData has "
+        "none."
     ),
 )
 @click.pass_context

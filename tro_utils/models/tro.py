@@ -27,8 +27,8 @@ from .performance import (
     TrustedResearchPerformance,
 )
 from .trs import (
-    TRSCapability,
     TrustedResearchSystem,
+    iri_prefix,
     validate_capability_id,
     validate_trs_id,
 )
@@ -37,6 +37,7 @@ from .vocabulary import (
     TROV_NAMESPACE,
     TROV_VOCABULARY_VERSION,
     compact_trov,
+    is_trov_term,
     validate_trov_types,
 )
 
@@ -635,52 +636,76 @@ class TransparentResearchObject(TROVModel):
     ) -> None:
         """Check that *warrants* can warrant a TRO attribute of *attribute_type*.
 
-        There must be at least one, and each must be a capability of the TRS
-        or a performance attribute of this TRO.  A TRO attribute type TROV
-        defines takes the warrant TROV names for it: a capability of the type
-        TROV pairs with it or, for ``trov:IdentifiesAllInputData``,
-        performance attributes.  A type of the TRS's own may be warranted by
-        any capability or performance attribute.
+        There must be at least one, and each must name a capability of the
+        TRS, a performance attribute of this TRO, or a resource outside the
+        declaration by an absolute IRI.  A reference naming nothing here --
+        a relative ``@id``, or a TROV term -- is refused.
+
+        For a TRO attribute type TROV defines, at least one warrant must be
+        the one TROV names for it: a capability of the type TROV pairs with
+        it or, for ``trov:IdentifiesAllInputData``, a performance attribute
+        of a type TROV defines.  A warrant TROV rules out -- a capability or
+        performance attribute of a TROV type other than that -- is refused.
+        Outside resources, and capabilities and performance attributes of the
+        TRS's own types, may stand alongside: TROV says nothing about them.
+        This is tro-utils' reading; the TRACE Specification allows several
+        warrants without saying whether each must fit.
 
         Raises:
             ValueError: If *warrants* cannot warrant the attribute.
         """
-        from tro_utils import TROAttributeType
+        from tro_utils import TROAttributeType, TROVCapability, TRPAttribute
 
         if not warrants:
             raise ValueError(f"{attribute_type!r} needs at least one warrant")
         type_ = compact_trov(attribute_type)
+        defined = type_ in TROAttributeType
+        warranting = _warranting_capability(type_) if defined else None
         capabilities = self._capabilities_by_id()
         performance_attributes = {
-            compact_trov(attribute_id)
-            for attribute_id in self._performance_attribute_ids()
+            compact_trov(attribute.attribute_id): compact_trov(attribute.attribute_type)
+            for performance in self.performances
+            for attribute in performance.attributes
         }
+        fitting = False
         for warrant in warrants:
             key = compact_trov(warrant)
-            if key not in performance_attributes and key not in capabilities:
-                raise ValueError(
-                    f"{warrant!r} is neither a capability of the TRS nor a "
-                    f"performance attribute of this TRO"
-                )
-            if type_ not in TROAttributeType:
-                continue
-            warranting = _warranting_capability(type_)
-            if warranting is None:
-                if key in capabilities:
+            if key in capabilities:
+                if not defined or capabilities[key] not in TROVCapability:
+                    continue
+                if warranting is None:
                     raise ValueError(
                         f"{type_!r} is warranted by performance attributes, "
                         f"not by the capability {warrant!r}"
                     )
+                if capabilities[key] != warranting:
+                    raise ValueError(
+                        f"{warrant!r} is not a {warranting!r} capability, "
+                        f"which is what warrants {type_!r}"
+                    )
+                fitting = True
             elif key in performance_attributes:
+                if not defined or performance_attributes[key] not in TRPAttribute:
+                    continue
+                if warranting is not None:
+                    raise ValueError(
+                        f"{type_!r} is warranted by a {warranting!r} "
+                        f"capability, not by the performance attribute "
+                        f"{warrant!r}"
+                    )
+                fitting = True
+            elif iri_prefix(key) is None or is_trov_term(key):
                 raise ValueError(
-                    f"{type_!r} is warranted by a {warranting!r} capability, "
-                    f"not by the performance attribute {warrant!r}"
+                    f"{warrant!r} is neither a capability of the TRS nor a "
+                    f"performance attribute of this TRO, nor a resource "
+                    f"outside it named by an absolute IRI"
                 )
-            elif capabilities[key] != warranting:
-                raise ValueError(
-                    f"{warrant!r} is not a {warranting!r} capability, which "
-                    f"is what warrants {type_!r}"
-                )
+        if defined and not fitting:
+            if warranting is None:
+                needed = "a performance attribute of this TRO"
+            else:
+                needed = f"a {warranting!r} capability of the TRS"
+            raise ValueError(f"{type_!r} needs {needed} among its warrants")
 
     def _validate_performance_attribute_warrants(self) -> None:
         """Check each performance attribute's warrant, as

@@ -226,7 +226,14 @@ warranted by attributes of the TRO's performances; every other type by a TRS cap
 the type TROV pairs with it (see [Enums](#enums)). `-w` gives the `@id` of each warrant, and
 can be repeated. Without `-w`, the attribute is warranted by the TRS capability of the
 paired type, which the TRS must declare; `trov:IdentifiesAllInputData` has no default, so
-it needs `-w`:
+it needs `-w`.
+
+One of the warrants must be the one TROV names. Others may stand alongside it when TROV
+says nothing about them — a resource outside the declaration named by an absolute IRI,
+or a capability or performance attribute of the TRS's own type — but a warrant TROV rules
+out, such as a `trov:CanExcludeOutputs` capability for `trov:InputsExcluded`, is refused.
+Each warrant is recorded as the `@id` of what it names in the declaration, however it was
+written.
 
 ```bash
 tro-utils --declaration my.jsonld attribute add trov:CodeIncludedInTROPackage
