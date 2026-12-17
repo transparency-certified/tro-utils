@@ -178,8 +178,8 @@ allow:
   a TROV type may name its warrant the same way, which picks among several
   capabilities of the paired type. TRO attribute types stay TROV's own: the
   specification gives no way to declare a custom one.
-- **`performance add -a` accepts only the seven TRP attribute types TROV
-  defines.** TRO-level attributes (`trov:InputsExcluded`,
+- **The only TROV types `performance add -a` accepts are the seven TRP
+  attribute types.** TRO-level attributes (`trov:InputsExcluded`,
   `trov:OutputsExcluded`, `trov:AllInputDataIncludedInTROPackage`,
   `trov:InputDataPersistedAfterRun`, `trov:OutputDataIncludedInTROPackage`,
   `trov:CodeIncludedInTROPackage`) describe the TRO as a whole, and TROV does

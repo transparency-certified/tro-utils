@@ -344,7 +344,7 @@ class TransparentResearchObject(TROVModel):
         A declaration written before the enums matched TROV -- one recording
         ``trov:CanDetectInternetAccess``, or ``trov:InputsExcluded`` on a
         performance -- loads, but is not saved as if it were valid.  Types
-        under another prefix are the TRS's own and are not checked.
+        under another prefix are checked by :meth:`_validate_custom_types`.
         """
         from tro_utils import TROAttributeType, TROVCapability, TRPAttribute
 
@@ -365,15 +365,17 @@ class TransparentResearchObject(TROVModel):
             validate_trov_types(type_, defined, role)
 
     def _validate_custom_types(self) -> None:
-        """Check the TRS's ``trov:customTerm`` entries, and that every
+        """Check the TRS's ``trov:customTerm`` entries, that every
         capability and performance attribute type not TROV's is declared
-        there, as a profile is checked when it loads.
+        there, as a profile is checked when it loads, and that every TRO
+        attribute type is TROV's, as TROV gives no way to declare one.
 
         Raises:
             ValueError: If a custom term does not conform, two share an
-                ``@id``, or a type of the TRS's own is not declared as one
-                its node may have; see
-                :func:`~tro_utils.models.trs.custom_type_problem`.
+                ``@id``, a type of the TRS's own is not declared as one its
+                node may have (see
+                :func:`~tro_utils.models.trs.custom_type_problem`), or a TRO
+                attribute type is not TROV's.
         """
         if self.trs.unreadable_custom_terms:
             raise ValueError(
@@ -402,6 +404,13 @@ class TransparentResearchObject(TROVModel):
             problem = custom_type_problem(type_, role, self.trs.custom_terms)
             if problem is not None:
                 raise ValueError(f"{id_}: {problem}")
+        for attr in self.attributes:
+            if not is_trov_term(attr.attribute_type):
+                raise ValueError(
+                    f"{attr.attribute_id}: {attr.attribute_type!r} is not a "
+                    f"TRO attribute type; TROV defines them all, and gives no "
+                    f"way to declare one of the TRS's own"
+                )
 
     # ------------------------------------------------------------------
     # High-level mutation helpers
@@ -610,6 +619,11 @@ class TransparentResearchObject(TROVModel):
         for i, attr in enumerate(attrs):
             warrant = None
             if isinstance(attr, tuple):
+                if len(attr) != 2:
+                    raise ValueError(
+                        f"Performance attribute {attr!r} is not a type or a "
+                        f"(type, capability_id) tuple"
+                    )
                 attr, warrant = attr
             # An enum member is checked too: a TROAttributeType describes
             # the TRO as a whole, not a performance.

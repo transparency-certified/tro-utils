@@ -102,9 +102,25 @@ def _parse_arrangement_ref(value: str) -> tuple[str, str | None]:
 
 def _parse_attribute(value: str) -> str | tuple[str, str]:
     """Parse ``TYPE`` or ``TYPE=CAPABILITY_ID`` into what
-    ``add_performance`` takes: the type, or a ``(type, capability_id)`` tuple."""
+    ``add_performance`` takes: the type, or a ``(type, capability_id)`` tuple.
+
+    The value is split at the first ``=``, so a CAPABILITY_ID may contain one.
+
+    Raises:
+        ValueError: If TYPE, or CAPABILITY_ID after an ``=``, is empty.
+    """
     attribute_type, sep, capability_id = value.partition("=")
+    if not attribute_type or (sep and not capability_id):
+        raise ValueError(f"{value!r} is not TYPE or TYPE=CAPABILITY_ID")
     return (attribute_type, capability_id) if sep else attribute_type
+
+
+def _parse_attribute_values(ctx, param, value):
+    """Parse ``--attribute`` values with :func:`_parse_attribute`."""
+    try:
+        return [_parse_attribute(v) for v in value]
+    except ValueError as err:
+        raise click.BadParameter(str(err), param=param, ctx=ctx) from err
 
 
 def _parse_extra_context_value(ctx, param, value):
@@ -979,6 +995,7 @@ def generate_report(ctx, template, output):
     type=click.STRING,
     required=False,
     multiple=True,
+    callback=_parse_attribute_values,
     help=(
         "Transparency attribute claimed for the performance: TYPE or "
         "TYPE=CAPABILITY_ID, naming the TRS capability that warrants it. "
@@ -1046,7 +1063,7 @@ def performance_add(
         comment=comment,
         accessed_arrangement=[_parse_arrangement_ref(v) for v in accessed] or None,
         modified_arrangement=[_parse_arrangement_ref(v) for v in modified] or None,
-        attrs=[_parse_attribute(v) for v in attribute],
+        attrs=attribute,
         procedure=procedure,
         command=command,
     )

@@ -121,7 +121,9 @@ may share an `@id`. A type is matched against the entries as written, so
 Map the prefix with the global `--extra-context mytrs=https://example.org/mytrs#`.
 A profile with an undeclared custom capability type is refused when it loads,
 and a declaration with an undeclared custom capability or performance attribute
-type loads but cannot be saved. TRO attribute types cannot be extended.
+type loads but cannot be saved. TRO attribute types stay TROV's own: the
+specification gives no way to declare a custom one, and a declaration with
+one loads but cannot be saved.
 
 A profile may also say what the TRS does not claim, with `trov:disclaimer`, and
 what it does not enforce or record, with `trov:limitation`. Both are shown in

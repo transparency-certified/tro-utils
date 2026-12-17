@@ -260,6 +260,23 @@ class TestSave:
             "mytrs:AuditLogging",
         ]
 
+    def test_custom_tro_attribute_type_is_not_saved(self, tmp_path):
+        jld = self._jsonld()
+        jld["@graph"][0]["trov:hasAttribute"] = [
+            {
+                "@id": "tro/attribute/0",
+                "@type": "mytrs:Whatever",
+                "trov:warrantedBy": {"@id": AUDIT_CAP},
+            }
+        ]
+
+        tro = TransparentResearchObject.from_jsonld(jld)
+
+        with pytest.raises(
+            ValueError, match="tro/attribute/0: 'mytrs:Whatever' is not a TRO"
+        ):
+            tro.save(tmp_path / "tro.jsonld")
+
     def test_declaration_without_custom_terms_is_not_saved(self, tmp_path):
         """One written before tro-utils required the declaration."""
         jld = self._jsonld()
@@ -287,6 +304,15 @@ class TestAddPerformance:
         tro = _make_tro()
         with pytest.raises(ValueError, match="name the TRS capability that warrants"):
             _add(tro, "mytrs:AuditLogging")
+        assert tro.performances == []
+
+    @pytest.mark.parametrize(
+        "attr", [("trov:InternetIsolation",), ("mytrs:AuditLogging", AUDIT_CAP, "x")]
+    )
+    def test_tuple_of_wrong_size_is_refused(self, attr):
+        tro = _make_tro()
+        with pytest.raises(ValueError, match=r"not a type or a \(type, capability_id"):
+            _add(tro, attr)
         assert tro.performances == []
 
     def test_undeclared_type_is_refused(self):
@@ -414,7 +440,6 @@ class TestCLI:
         [
             ("mytrs:AuditLogging", "name the TRS capability that warrants it"),
             (f"mytrs:Other={AUDIT_CAP}", "nor one the TRS declares"),
-            ("trov:InternetIsolation=", "'' is not a capability of the TRS"),
             ("trov:Nope", "not a performance attribute type; TROV defines"),
         ],
     )
@@ -425,6 +450,19 @@ class TestCLI:
         assert message in result.output
         graph = json.loads(declaration.read_text())["@graph"][0]
         assert not graph.get("trov:hasPerformance")
+
+    @pytest.mark.parametrize("attribute", ["trov:InternetIsolation=", f"={AUDIT_CAP}"])
+    def test_empty_side_is_a_usage_error(self, declaration, attribute):
+        result = self._add(declaration, "-a", attribute)
+
+        assert result.exit_code == 2
+        assert f"{attribute!r} is not TYPE or TYPE=CAPABILITY_ID" in result.output
+
+    def test_capability_id_may_contain_equals(self, declaration):
+        result = self._add(declaration, "-a", f"mytrs:AuditLogging={AUDIT_CAP}?a=b")
+
+        assert result.exit_code == 1
+        assert f"'{AUDIT_CAP}?a=b' is not a capability of the TRS" in result.output
 
     def test_undeclared_capability_type_in_profile(self, tmp_path):
         profile = tmp_path / "trs.jsonld"
