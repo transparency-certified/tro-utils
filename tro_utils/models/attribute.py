@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ._base import TROVModel
+from .vocabulary import single_type
 
 
 @dataclass
@@ -21,8 +22,7 @@ class TROAttribute(TROVModel):
     """
 
     attribute_id: str
-    # One type or several, as written.
-    attribute_type: str | list[str]
+    attribute_type: str
     # The @ids of the TRS capabilities and performance attributes that
     # warrant the claim; TROV requires at least one.
     warranted_by_ids: list[str]
@@ -66,7 +66,7 @@ class TROAttribute(TROVModel):
 
         return cls(
             attribute_id=data["@id"],
-            attribute_type=data["@type"],
+            attribute_type=single_type(data, "TRO attribute", RuntimeError),
             warranted_by_ids=[ref["@id"] for ref in warrants if is_reference(ref)],
             unreadable_warrants=[w for w in warrants if not is_reference(w)],
         )

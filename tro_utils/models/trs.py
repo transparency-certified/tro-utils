@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ._base import TROVModel
-from .vocabulary import compact_trov, validate_trov_types
+from .vocabulary import compact_trov, single_type, validate_trov_types
 
 # Profile keys that are handled as typed fields on TrustedResearchSystem;
 # all other keys are stored verbatim in ``extra_fields``.
@@ -145,9 +145,9 @@ class TRSCapability(TROVModel):
     """
 
     capability_id: str
-    # One type or several, as written.  A TROV term may be written as a full
-    # IRI; comparisons use its trov: name (see compact_trov).
-    capability_type: str | list[str]
+    # As written: a TROV term may be written as a full IRI, and comparisons
+    # use its trov: name (see compact_trov).
+    capability_type: str
 
     # ------------------------------------------------------------------
     # Convenience constructors
@@ -171,7 +171,7 @@ class TRSCapability(TROVModel):
         """
         from tro_utils import TROVCapability  # avoid circular at module level
 
-        capability_type = data["@type"]
+        capability_type = single_type(data, "TRS profile capability")
         # Checked here, not only at save(), so that a profile naming no TROV
         # capability fails before an arrangement is hashed.
         validate_trov_types(capability_type, TROVCapability, "capability")
@@ -207,7 +207,7 @@ class TRSCapability(TROVModel):
         """
         return cls(
             capability_id=data["@id"],
-            capability_type=data["@type"],
+            capability_type=single_type(data, "capability", RuntimeError),
         )
 
 

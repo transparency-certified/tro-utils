@@ -13,7 +13,7 @@ from .models.arrangement import ArtifactArrangement
 from .models.composition import ArtifactComposition
 from .models.hashing import DEFAULT_ALGORITHMS, SUPPORTED_ALGORITHMS, Hasher, is_keyed
 from .models.tro import validate_extra_context
-from .models.vocabulary import format_types
+from .models.vocabulary import compact_trov
 from .replication_package import ReplicationPackage
 from .tro_utils import TRO, normalize_fingerprint
 
@@ -1042,7 +1042,7 @@ def list_performance(ctx, verbose):
         if attributes:
             print("  - Attributes:")
             for attr in attributes:
-                print(f"    - {format_types(attr['@type'])}")
+                print(f"    - {compact_trov(attr['@type'])}")
 
 
 @attribute.command(name="add", help="Add an attribute to the TRO")
@@ -1086,7 +1086,7 @@ def list_attribute(ctx):
     for a in tro.list_attributes():
         warrants = ", ".join(w["@id"] for w in a["trov:warrantedBy"])
         print(
-            f"Attribute(id={a['@id']}): {format_types(a['@type'])} "
+            f"Attribute(id={a['@id']}): {compact_trov(a['@type'])} "
             f"(warranted by {warrants})"
         )
 

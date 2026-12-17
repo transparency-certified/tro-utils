@@ -26,7 +26,7 @@ from .models import TransparentResearchObject
 from .models.tro import GPG_SIGNING, validate_extra_context
 from .models.agent import ORGANIZATION, Agent
 from .models.trs import TrustedResearchSystem
-from .models.vocabulary import format_types
+from .models.vocabulary import compact_trov
 from .trs_keys import TRSKeyList, normalize_fingerprint
 
 #: TRACE logo shown in report headers, bundled so reports don't depend on a
@@ -810,12 +810,12 @@ class TRO:
             ],
             "arrangements": arrangements,
             "capabilities": [
-                {"type": format_types(cap.capability_type), "id": cap.capability_id}
+                {"type": compact_trov(cap.capability_type), "id": cap.capability_id}
                 for cap in self._model.trs.capabilities
             ],
             "attributes": [
                 {
-                    "type": format_types(attr.attribute_type),
+                    "type": compact_trov(attr.attribute_type),
                     "warranted_by": attr.warranted_by_ids,
                 }
                 for attr in self._model.attributes

@@ -114,7 +114,6 @@ class TestProfileCapabilityTypes:
             "trov:CanDetectInternetAccess",
             "https://w3id.org/trace/trov/0.2#CanDetectInternetAccess",
             "https://w3id.org/trace/trov/0.1#CanProvideInternetIsolation",
-            ["trov:CanDetectInternetAccess"],
         ],
     )
     def test_undefined_trov_capability_is_refused(self, capability_type):
@@ -136,13 +135,23 @@ class TestProfileCapabilityTypes:
             {"@id": "https://trs.example.org/cap", "@type": capability_type}
         )
 
+    @pytest.mark.parametrize(
+        "load, error",
+        [("from_profile_entry", ValueError), ("from_jsonld", RuntimeError)],
+    )
+    @pytest.mark.parametrize("type_", [["trov:CanRecordInternetAccess"], None])
+    def test_capability_has_one_type(self, load, error, type_):
+        """TROV gives a capability one @type, a string."""
+        entry = {"@id": "https://trs.example.org/net"}
+        if type_ is not None:
+            entry["@type"] = type_
+        with pytest.raises(error, match="has one @type, a string"):
+            getattr(TRSCapability, load)(entry)
+
     @pytest.mark.parametrize("load", ["from_profile_entry", "from_jsonld"])
     def test_type_is_kept_as_written(self, load):
         """A full IRI is written back as it was; lookups compact it."""
-        written = [
-            "https://w3id.org/trace/trov/0.2#CanRecordInternetAccess",
-            "ex:Net",
-        ]
+        written = "https://w3id.org/trace/trov/0.2#CanRecordInternetAccess"
         cap = getattr(TRSCapability, load)(
             {"@id": "https://trs.example.org/net", "@type": written}
         )

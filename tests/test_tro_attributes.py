@@ -135,16 +135,27 @@ class TestAddAttribute:
             tro.add_attribute(attr)
         assert tro.attributes == []
 
-    def test_capability_typed_several_ways(self):
-        tro = _make_tro()
-        tro.trs.capabilities[0].capability_type = [
-            "trov:CanEnsureCodeIncludedInTROPackage",
-            "ex:CodeArchiving",
-        ]
+    @pytest.mark.parametrize("where", ["TRO attribute", "performance attribute"])
+    def test_attribute_has_one_type(self, where):
+        """TROV gives an attribute one @type, a string; a declaration with
+        several cannot be read."""
+        jld = _make_tro().to_jsonld()
+        graph = jld["@graph"][0]
+        if where == "TRO attribute":
+            graph["trov:hasAttribute"] = [
+                {
+                    "@id": "tro/attribute/0",
+                    "@type": ["trov:CodeIncludedInTROPackage", "ex:Claim"],
+                    "trov:warrantedBy": {"@id": CODE_CAP},
+                }
+            ]
+        else:
+            graph["trov:hasPerformance"][0]["trov:hasPerformanceAttribute"][0][
+                "@type"
+            ] = ["trov:InternetIsolation"]
 
-        attr = tro.add_attribute(TROAttributeType.CODE_INCLUDED)
-
-        assert attr.warranted_by_ids == [CODE_CAP]
+        with pytest.raises(RuntimeError, match=f"A {where} has one @type"):
+            TransparentResearchObject.from_jsonld(jld)
 
     def test_roundtrip(self, tmp_path):
         tro = _make_tro()
@@ -379,10 +390,7 @@ class TestAttributeCommandReviewFixes:
         data["@graph"][0]["trov:hasAttribute"] = [
             {
                 "@id": "tro/attribute/0",
-                "@type": [
-                    "https://w3id.org/trace/trov/0.2#CodeIncludedInTROPackage",
-                    "ex:Claim",
-                ],
+                "@type": "https://w3id.org/trace/trov/0.2#CodeIncludedInTROPackage",
                 "trov:warrantedBy": {"@id": CODE_CAP},
             }
         ]
@@ -392,8 +400,8 @@ class TestAttributeCommandReviewFixes:
 
         assert result.exit_code == 0, result.output
         assert result.output == (
-            "Attribute(id=tro/attribute/0): trov:CodeIncludedInTROPackage, "
-            f"ex:Claim (warranted by {CODE_CAP})\n"
+            "Attribute(id=tro/attribute/0): trov:CodeIncludedInTROPackage "
+            f"(warranted by {CODE_CAP})\n"
         )
 
         import pathlib
@@ -403,10 +411,7 @@ class TestAttributeCommandReviewFixes:
         template = pathlib.Path(tro_utils.__file__).parent / "default.jinja2"
         report = tmp_path / "report.md"
         TRO(filepath=str(declaration)).generate_report(str(template), str(report))
-        assert (
-            f"| trov:CodeIncludedInTROPackage, ex:Claim | {CODE_CAP} |"
-            in report.read_text()
-        )
+        assert f"| trov:CodeIncludedInTROPackage | {CODE_CAP} |" in report.read_text()
 
 
 TROV = "https://w3id.org/trace/trov/0.2#"
@@ -458,6 +463,29 @@ class TestTrovIriReferences:
             }
         ]
         TransparentResearchObject.from_jsonld(jld).save(tmp_path / "tro.jsonld")
+
+    @pytest.mark.parametrize(
+        "capability_id, warrant",
+        [
+            (
+                "trov:CanEnsureCodeIncludedInTROPackage",
+                TROV + "CanEnsureCodeIncludedInTROPackage",
+            ),
+            (
+                TROV + "CanEnsureCodeIncludedInTROPackage",
+                "trov:CanEnsureCodeIncludedInTROPackage",
+            ),
+        ],
+    )
+    def test_warrant_is_recorded_as_the_capability_id(self, capability_id, warrant):
+        """The spec has a reference match the @id of its definition, so the
+        capability's own @id is written, however -w spelled it."""
+        tro = _make_tro()
+        tro.trs.capabilities[0].capability_id = capability_id
+
+        attr = tro.add_attribute(TROAttributeType.CODE_INCLUDED, warranted_by=warrant)
+
+        assert attr.warranted_by_ids == [capability_id]
 
     def test_one_warrant_in_two_forms_is_recorded_once(self):
         tro = _make_tro()
@@ -553,10 +581,7 @@ def test_report_capabilities_show_trov_names(tmp_path):
                 "trov:hasCapability": [
                     {
                         "@id": CODE_CAP,
-                        "@type": [
-                            TROV + "CanEnsureCodeIncludedInTROPackage",
-                            "ex:Archive",
-                        ],
+                        "@type": TROV + "CanEnsureCodeIncludedInTROPackage",
                     }
                 ],
             }
@@ -570,8 +595,7 @@ def test_report_capabilities_show_trov_names(tmp_path):
     tro.generate_report(str(template), str(report))
 
     assert (
-        f"| trov:CanEnsureCodeIncludedInTROPackage, ex:Archive | {CODE_CAP} |"
-        in report.read_text()
+        f"| trov:CanEnsureCodeIncludedInTROPackage | {CODE_CAP} |" in report.read_text()
     )
 
 

@@ -181,6 +181,9 @@ allow:
   but cannot be saved.
   `trov:RequiredInputDataExistsBeforeRun` and `trov:InternetAccessDetection`
   are gone, as no version of TROV defines them.
+- **A capability, performance attribute or TRO attribute has one `@type`, a
+  string**, as the TRACE Specification gives it. A profile or declaration
+  giving one several types, or none, is refused when it is read.
 - **`--extra-context` cannot rebind `rdf`, `rdfs`, `trov` or `schema`.**
   Rebinding `trov` made a declaration that disagreed with its own version and
   could not be read back.
