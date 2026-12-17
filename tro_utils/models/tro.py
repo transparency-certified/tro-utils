@@ -10,6 +10,7 @@ import datetime
 import json
 import pathlib
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any
 
 from packaging.version import Version
@@ -30,10 +31,17 @@ from .tsa import TimeStampingAuthority
 
 TROV_VOCABULARY_VERSION = Version("0.2")
 
-#: The oldest TROV version a declaration can be read from.  TROV 0.1 defines
-#: the same terms as TROV 0.2, under its own namespace, so a 0.1 declaration
-#: is read as a 0.2 one.
-OLDEST_READABLE_VOCABULARY_VERSION = Version("0.1")
+#: For the declarations this release cannot read, the release they need:
+#: one older than the first that wrote the next TROV version.
+_READ_BY_RELEASES_BEFORE = [
+    (Version("0.1"), "0.3.0"),
+    (TROV_VOCABULARY_VERSION, "0.8.0"),
+]
+
+
+def trov_namespace(version: str) -> str:
+    """Return the namespace TROV *version* defines its terms under."""
+    return f"https://w3id.org/trace/trov/{version}#"
 
 #: The signing mechanism TROV predefines for a detached GPG signature.
 GPG_SIGNING = "trov:GPGSigning"
@@ -41,7 +49,7 @@ GPG_SIGNING = "trov:GPGSigning"
 _JSONLD_CONTEXT = {
     "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
     "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
-    "trov": f"https://w3id.org/trace/trov/{TROV_VOCABULARY_VERSION}#",
+    "trov": trov_namespace(str(TROV_VOCABULARY_VERSION)),
     "schema": "https://schema.org/",
 }
 
@@ -71,7 +79,6 @@ class TransparentResearchObject(TROVModel):
     # organization).  None mirrors the TRS -- see _set_creator.
     creator: Agent | dict | str | None = None
     date_created: datetime.datetime = field(default_factory=aware_now)
-    vocabulary_version: str = str(TROV_VOCABULARY_VERSION)
     trs: TrustedResearchSystem = field(default_factory=TrustedResearchSystem)
     tsa: TimeStampingAuthority | None = None
     # The mechanism the TRO is signed with, e.g. GPG_SIGNING; None until it
@@ -197,12 +204,15 @@ class TransparentResearchObject(TROVModel):
         Raises:
             ValueError: If the TRS ``@id``, a capability ``@id``, or a
                 performance attribute's ``trov:warrantedBy`` does not conform,
-                or the creator claims the TRS ``@id`` for another agent.
-                See :func:`~tro_utils.models.trs.validate_trs_id` and
+                if a capability or attribute has a ``trov:`` type TROV does
+                not define for it, or the creator claims the TRS ``@id`` for
+                another agent.  See
+                :func:`~tro_utils.models.trs.validate_trs_id` and
                 :func:`~tro_utils.models.trs.validate_capability_id`.
         """
         validate_trs_id(self.trs.trs_id, "TRS @id")
         self._validate_capability_references()
+        self._validate_trov_types()
         self._validate_creator()
         # The signature covers the LF-terminated serialization, so keep it
         # byte-for-byte on disk on every platform.
@@ -227,6 +237,38 @@ class TransparentResearchObject(TROVModel):
                 validate_capability_id(
                     attribute.warranted_by_id,
                     f"trov:warrantedBy of {attribute.attribute_id!r}",
+                )
+
+    def _validate_trov_types(self) -> None:
+        """Check that every ``trov:`` capability and attribute type is one
+        TROV defines for its role.
+
+        A declaration written before the enums matched TROV -- one recording
+        ``trov:CanDetectInternetAccess``, or ``trov:InputsExcluded`` on a
+        performance -- loads, but is not saved as if it were valid.  Types
+        under another prefix are the TRS's own and are not checked.
+        """
+        from tro_utils import TROAttributeType, TROVCapability, TRPAttribute
+
+        typed = [
+            ("capability", TROVCapability, cap.capability_type)
+            for cap in self.trs.capabilities
+        ]
+        typed += [
+            ("performance attribute", TRPAttribute, attr.attribute_type)
+            for perf in self.performances
+            for attr in perf.attributes
+        ]
+        typed += [
+            ("TRO attribute", TROAttributeType, attr.attribute_type)
+            for attr in self.attributes
+        ]
+        for role, defined, type_ in typed:
+            if type_.startswith("trov:") and type_ not in defined:
+                raise ValueError(
+                    f"{type_!r} is not a {role} type TROV "
+                    f"{TROV_VOCABULARY_VERSION} defines; it defines "
+                    f"{', '.join(defined.values)}"
                 )
 
     # ------------------------------------------------------------------
@@ -399,8 +441,15 @@ class TransparentResearchObject(TROVModel):
 
         performance_attributes: list[PerformanceAttribute] = []
         for i, attr in enumerate(attrs):
-            if isinstance(attr, str):
-                attr = TRPAttribute(attr)
+            # An enum member is checked too: a TROAttributeType describes
+            # the TRO as a whole, not a performance.
+            value = attr.value if isinstance(attr, Enum) else attr
+            if value not in TRPAttribute:
+                raise ValueError(
+                    f"{value!r} is not a performance attribute type; TROV "
+                    f"defines {', '.join(TRPAttribute.values)}"
+                )
+            attr = TRPAttribute(value)
             cap = TROVCapability.translate(attr)
             if cap.value not in trs_caps:
                 raise ValueError(
@@ -444,7 +493,7 @@ class TransparentResearchObject(TROVModel):
             "schema:dateCreated": ensure_aware(self.date_created).isoformat(),
             "schema:description": self.description,
             "schema:name": self.name,
-            "trov:vocabularyVersion": self.vocabulary_version,
+            "trov:vocabularyVersion": str(TROV_VOCABULARY_VERSION),
             "trov:wasAssembledBy": self.trs.to_jsonld(),
             "trov:hasComposition": self.composition.to_jsonld(),
             "trov:hasArrangement": [arr.to_jsonld() for arr in self.arrangements],
@@ -491,7 +540,9 @@ class TransparentResearchObject(TROVModel):
             :class:`TransparentResearchObject` instance.
 
         Raises:
-            RuntimeError: If the vocabulary version is too old.
+            RuntimeError: If the vocabulary version is not
+                :data:`TROV_VOCABULARY_VERSION`, or the ``trov`` prefix is not
+                its namespace.
         """
         graph = data["@graph"][0]
 
@@ -507,19 +558,30 @@ class TransparentResearchObject(TROVModel):
             k: v for k, v in raw_context.items() if k not in _JSONLD_CONTEXT
         }
 
-        vocabulary_version = graph.get(
-            "trov:vocabularyVersion", str(TROV_VOCABULARY_VERSION)
-        )
-        vocab_version = Version(graph.get("trov:vocabularyVersion", "0.0.1"))
-        if vocab_version < OLDEST_READABLE_VOCABULARY_VERSION:
+        vocabulary_version = graph.get("trov:vocabularyVersion", "0.0.1")
+        vocab_version = Version(vocabulary_version)
+        for later_version, release in _READ_BY_RELEASES_BEFORE:
+            if vocab_version < later_version:
+                raise RuntimeError(
+                    "Your TRO was created with an older version of the TRO "
+                    "vocabulary. In order to properly parse it you need to use "
+                    f"tro-utils < {release}."
+                )
+        if vocab_version > TROV_VOCABULARY_VERSION:
             raise RuntimeError(
-                "Your TRO was created with an older version of the TRO vocabulary. "
-                "In order to properly parse it you need to use tro-utils < 0.3.0."
+                f"Your TRO was created with TROV {vocabulary_version}, a newer "
+                f"version of the TRO vocabulary than this tro-utils reads "
+                f"(TROV {TROV_VOCABULARY_VERSION}). Upgrade tro-utils to read it."
             )
-        if vocab_version < TROV_VOCABULARY_VERSION:
-            # Saved under the current namespace, the declaration has to name
-            # the current version too: TROV requires the two to match.
-            vocabulary_version = str(TROV_VOCABULARY_VERSION)
+        # The prefix has to say the same as trov:vocabularyVersion, or the
+        # trov: terms are not the ones that version defines.
+        namespace = raw_context.get("trov")
+        if namespace != trov_namespace(vocabulary_version):
+            raise RuntimeError(
+                f"Your TRO declares TROV {vocabulary_version}, but its trov "
+                f"prefix is {namespace!r} rather than "
+                f"{trov_namespace(vocabulary_version)!r}."
+            )
 
         # TRS
         trs = TrustedResearchSystem.from_jsonld(graph.get("trov:wasAssembledBy", {}))
@@ -586,7 +648,6 @@ class TransparentResearchObject(TROVModel):
             description=graph.get("schema:description", ""),
             creator=_parse_creator(graph.get("schema:creator")),
             date_created=date_created,
-            vocabulary_version=vocabulary_version,
             trs=trs,
             tsa=tsa,
             signing_mechanism=signing_mechanism,

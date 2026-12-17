@@ -148,11 +148,14 @@ Declarations are now written in TROV 0.2: the `trov` prefix is
 which TROV requires to match. TROV 0.2 defines the same terms as TROV 0.1, so
 nothing else in what gets written changes.
 
-- **TROV 0.1 declarations still load, and are saved as TROV 0.2.** The next
-  `arrangement add`, `performance add` or `sign` rewrites the prefix and
-  `trov:vocabularyVersion`. A TRO signed under 0.1 gets a new `.sig` and `.tsr`
-  only when signed again; until then, the signature covers the 0.1 file as it
-  was signed.
+- **TROV 0.1 declarations do not load.** Building on, signing, verifying or
+  reporting on one is refused with a pointer to `tro-utils < 0.8.0`: check a
+  TRO with the release that made it. Nor does a declaration whose `trov` prefix
+  is not the namespace of the version it declares, or one in a TROV version
+  newer than 0.2.
+- **A capability or attribute with a `trov:` type TROV 0.2 does not define for
+  it cannot be saved** — a TRS profile listing `trov:CanDetectInternetAccess`,
+  say. Types under the TRS's own prefix are not checked.
 - **`performance add -a` accepts only the seven TRP attribute types TROV
   defines.** TRO-level attributes (`trov:InputsExcluded`,
   `trov:OutputsExcluded`, `trov:AllInputDataIncludedInTROPackage`,
@@ -162,6 +165,9 @@ nothing else in what gets written changes.
   and `trov:InternetAccessDetection` are gone, as no version of TROV defines
   them.
 - **Python API:**
+  - `TransparentResearchObject` loses its `vocabulary_version` field: a
+    declaration is always written in TROV 0.2. Code that passes the fields
+    after it positionally must pass them by keyword instead.
   - `TROVCapability` lists the 13 capability types of TROV 0.2. It loses
     `REQUIRE_INPUT_DATA` (`trov:CanRequireInputDataExistsBeforeRun`) and
     `NET_ACCESS` (`trov:CanDetectInternetAccess`), which TROV does not define.

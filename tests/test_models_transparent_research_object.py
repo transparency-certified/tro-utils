@@ -4,6 +4,7 @@ import datetime
 
 import pytest
 
+from tro_utils import TROAttributeType
 from tro_utils.models import (
     TimeStampingAuthority,
     TransparentResearchObject,
@@ -98,25 +99,115 @@ class TestTransparentResearchObject:
                 }
             ],
         }
-        with pytest.raises(RuntimeError, match="older version"):
+        with pytest.raises(RuntimeError, match=r"tro-utils < 0\.3\.0"):
             TransparentResearchObject.from_jsonld(jld)
 
-    def test_from_jsonld_trov_0_1_is_upgraded(self):
-        """TROV 0.1 has the same terms as 0.2, so a 0.1 declaration is read
-        and saved as a 0.2 one, the version matching the namespace."""
+    def test_from_jsonld_trov_0_1_raises(self):
+        """A TROV 0.1 declaration is checked with the release that made it."""
         jld = self._make_tro().to_jsonld()
         jld["@context"]["trov"] = "https://w3id.org/trace/trov/0.1#"
         jld["@graph"][0]["trov:vocabularyVersion"] = "0.1"
 
-        out = TransparentResearchObject.from_jsonld(jld).to_jsonld()
-
-        assert out["@context"]["trov"] == "https://w3id.org/trace/trov/0.2#"
-        assert out["@graph"][0]["trov:vocabularyVersion"] == "0.2"
+        with pytest.raises(RuntimeError, match=r"tro-utils < 0\.8\.0"):
+            TransparentResearchObject.from_jsonld(jld)
 
     def test_to_jsonld_declares_trov_0_2(self):
         out = self._make_tro().to_jsonld()
         assert out["@context"]["trov"] == "https://w3id.org/trace/trov/0.2#"
         assert out["@graph"][0]["trov:vocabularyVersion"] == "0.2"
+
+    def test_from_jsonld_newer_vocab_raises(self):
+        jld = self._make_tro().to_jsonld()
+        jld["@context"]["trov"] = "https://w3id.org/trace/trov/0.3#"
+        jld["@graph"][0]["trov:vocabularyVersion"] = "0.3"
+
+        with pytest.raises(RuntimeError, match="newer version"):
+            TransparentResearchObject.from_jsonld(jld)
+
+    @pytest.mark.parametrize(
+        "namespace",
+        [
+            "https://w3id.org/trace/trov/0.1#",
+            "https://example.org/not-trov#",
+            None,
+        ],
+    )
+    def test_from_jsonld_namespace_must_match_version(self, namespace):
+        jld = self._make_tro().to_jsonld()
+        if namespace is None:
+            del jld["@context"]["trov"]
+        else:
+            jld["@context"]["trov"] = namespace
+
+        with pytest.raises(RuntimeError, match="trov prefix"):
+            TransparentResearchObject.from_jsonld(jld)
+
+    @pytest.mark.parametrize(
+        "where",
+        ["capability", "performance attribute", "TRO attribute"],
+    )
+    def test_save_refuses_undefined_trov_types(self, tmp_path, where):
+        """Terms tro-utils used to write, which TROV never defined, load but
+        are not saved as if they were TROV 0.2."""
+        jld = self._make_tro().to_jsonld()
+        graph = jld["@graph"][0]
+        trs_id = graph["trov:wasAssembledBy"]["@id"]
+        if where == "capability":
+            graph["trov:wasAssembledBy"]["trov:hasCapability"] = [
+                {"@id": "trov:CanDetectInternetAccess", "@type": "trov:CanDetectInternetAccess"}
+            ]
+        elif where == "performance attribute":
+            graph["trov:hasPerformance"] = [
+                {
+                    "@id": "trp/0",
+                    "trov:wasConductedBy": {"@id": trs_id},
+                    "trov:hasPerformanceAttribute": [
+                        {
+                            "@id": "trp/0/attribute/0",
+                            "@type": "trov:InputsExcluded",
+                            "trov:warrantedBy": {"@id": "trov:CanExcludeInputs"},
+                        }
+                    ],
+                }
+            ]
+        else:
+            graph["trov:hasAttribute"] = [
+                {
+                    "@id": "tro/attribute/0",
+                    "@type": "trov:InternetIsolation",
+                    "trov:warrantedBy": {"@id": "trp/0/attribute/0"},
+                }
+            ]
+
+        tro = TransparentResearchObject.from_jsonld(jld)
+
+        with pytest.raises(ValueError, match=f"not a {where} type TROV 0.2 defines"):
+            tro.save(tmp_path / "tro.jsonld")
+
+    def test_save_accepts_custom_types(self, tmp_path):
+        """Types under the TRS's own prefix are not TROV's to check."""
+        tro = self._make_tro()
+        tro.trs.capabilities = [
+            TRSCapability(
+                capability_id="https://trs.example.org/audit",
+                capability_type="mytrs:CanProvideAuditLogging",
+            )
+        ]
+        tro.trs.trs_id = "https://trs.example.org/"
+        tro.save(tmp_path / "tro.jsonld")
+
+    @pytest.mark.parametrize(
+        "attr", [TROAttributeType.CODE_INCLUDED, "trov:CodeIncludedInTROPackage"]
+    )
+    def test_add_performance_refuses_tro_attribute(self, attr):
+        tro = self._make_tro()
+        with pytest.raises(ValueError, match="not a performance attribute type"):
+            tro.add_performance(
+                start_time=datetime.datetime(2024, 1, 1, 10, 0, tzinfo=datetime.timezone.utc),
+                end_time=datetime.datetime(2024, 1, 1, 11, 0, tzinfo=datetime.timezone.utc),
+                attrs=[attr],
+            )
+        assert tro.performances == []
 
     def test_add_arrangement_updates_composition(self, tmp_path):
         d = tmp_path / "workdir"
