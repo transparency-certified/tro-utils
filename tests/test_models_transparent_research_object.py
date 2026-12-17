@@ -232,6 +232,36 @@ class TestTransparentResearchObject:
         with pytest.raises(RuntimeError, match="must be a string"):
             TransparentResearchObject.from_jsonld(jld)
 
+    @pytest.mark.parametrize(
+        "capability_type",
+        [
+            ["trov:CanRecordInternetAccess", "ex:Net"],
+            "https://w3id.org/trace/trov/0.2#CanRecordInternetAccess",
+        ],
+    )
+    def test_add_performance_with_capability_in_any_form(self, capability_type):
+        """A capability typed by a list, or by a full IRI, warrants the
+        attribute its TROV type warrants."""
+        tro = self._make_tro()
+        tro.trs = TrustedResearchSystem(
+            trs_id="https://trs.example.org/",
+            capabilities=[
+                TRSCapability.from_profile_entry(
+                    {"@id": "https://trs.example.org/net", "@type": capability_type}
+                )
+            ],
+        )
+
+        trp = tro.add_performance(
+            start_time=datetime.datetime(
+                2024, 1, 1, 10, 0, tzinfo=datetime.timezone.utc
+            ),
+            end_time=datetime.datetime(2024, 1, 1, 11, 0, tzinfo=datetime.timezone.utc),
+            attrs=["trov:InternetAccessRecording"],
+        )
+
+        assert trp.attributes[0].warranted_by_id == "https://trs.example.org/net"
+
     def test_save_accepts_custom_types(self, tmp_path):
         """Types under the TRS's own prefix are not TROV's to check."""
         tro = self._make_tro()

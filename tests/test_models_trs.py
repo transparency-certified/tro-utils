@@ -136,6 +136,20 @@ class TestProfileCapabilityTypes:
             {"@id": "https://trs.example.org/cap", "@type": capability_type}
         )
 
+    @pytest.mark.parametrize("load", ["from_profile_entry", "from_jsonld"])
+    def test_trov_iri_is_held_as_trov_name(self, load):
+        """The same term, compacted once, so lookups need only one form."""
+        cap = getattr(TRSCapability, load)(
+            {
+                "@id": "https://trs.example.org/net",
+                "@type": [
+                    "https://w3id.org/trace/trov/0.2#CanRecordInternetAccess",
+                    "ex:Net",
+                ],
+            }
+        )
+        assert cap.capability_type == ["trov:CanRecordInternetAccess", "ex:Net"]
+
     def test_tro_with_undefined_capability_profile_fails_early(self, tmp_path):
         import json
 

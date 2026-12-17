@@ -422,9 +422,13 @@ class TransparentResearchObject(TROVModel):
                     f"Available: {sorted(available_ids)}"
                 )
 
-        trs_caps = {
-            cap.capability_type: cap.capability_id for cap in self.trs.capabilities
-        }
+        # A capability typed several ways backs an attribute through any of
+        # them.
+        trs_caps: dict[str, str] = {}
+        for cap in self.trs.capabilities:
+            types = cap.capability_type
+            for capability_type in types if isinstance(types, list) else [types]:
+                trs_caps.setdefault(capability_type, cap.capability_id)
 
         performance_id = f"trp/{len(self.performances)}"
 
