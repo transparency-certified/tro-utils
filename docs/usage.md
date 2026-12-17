@@ -88,11 +88,23 @@ omitted; if given, it must be `trov:OperatingProcedure`. `rdfs:label` and
 `rdfs:comment` are one string each, and `rdfs:seeAlso` one reference. A profile
 breaking any of this is refused when it loads.
 
-`trov:disclaimer` (what the TRS does not claim, as one string) and
-`trov:limitation` (what it does not enforce or record, one value per
-limitation) are carried through as written and shown in the report. TROV
-defines both, but the TRACE Specification does not describe them yet, so
-tro-utils does not check them.
+A profile may also say what the TRS does not claim, with `trov:disclaimer`, and
+what it does not enforce or record, with `trov:limitation`. Both are shown in
+the report:
+
+```json
+"trov:disclaimer": "Whole Tale does not assert that the analysis is correct, only that it ran as recorded.",
+"trov:limitation": ["GPU access is not recorded", "The clock is not isolated"]
+```
+
+The disclaimer is one string. The limitations are an array of strings, one per
+limitation, even when there is only one. A profile giving either in another
+form, such as a bare string for `trov:limitation` or a language-tagged
+`{"@value": ..., "@language": ...}`, is refused when it loads, and a
+declaration holding one loads but cannot be saved. TROV defines both, but the
+TRACE Specification does not describe them yet (see
+[trace-specification#37](https://github.com/transparency-certified/trace-specification/issues/37)),
+so tro-utils follows tro-checks, which refuses those forms.
 
 A bare relative reference such as `"trs"` does not qualify — it resolves
 against whichever document happens to contain it — and is rejected rather than

@@ -944,14 +944,10 @@ class TRO:
                 for cap in self._model.trs.capabilities
             ],
             "procedures": procedures,
-            # TROV terms the TRACE Specification does not describe yet, so
-            # their form is not checked; any value is shown as text.
-            "disclaimer": _literal_texts(
-                self._model.trs.extra_fields.get("trov:disclaimer")
-            ),
-            "limitations": _literal_texts(
-                self._model.trs.extra_fields.get("trov:limitation")
-            ),
+            # Strings once saved, but a loaded declaration may hold anything
+            # until then; any value is shown as text.
+            "disclaimer": _literal_texts(self._model.trs.disclaimer),
+            "limitations": _literal_texts(self._model.trs.limitation),
             "attributes": [
                 {
                     "type": compact_trov(attr.attribute_type),

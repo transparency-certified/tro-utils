@@ -151,6 +151,74 @@ class TestProfile:
             )
 
 
+class TestDisclaimerAndLimitation:
+    def test_typed_from_profile(self):
+        trs = TrustedResearchSystem.from_profile(PROFILE)
+
+        assert trs.disclaimer == PROFILE["trov:disclaimer"]
+        assert trs.limitation == PROFILE["trov:limitation"]
+        assert "trov:disclaimer" not in trs.extra_fields
+        assert "trov:limitation" not in trs.extra_fields
+
+    @pytest.mark.parametrize("limitation", [["No GPU"], [], ["No GPU", ""]])
+    def test_limitation_written_as_given(self, limitation):
+        trs = TrustedResearchSystem.from_profile({"trov:limitation": limitation})
+
+        assert trs.to_jsonld()["trov:limitation"] == limitation
+
+    def test_neither_by_default(self):
+        written = TrustedResearchSystem.from_profile({}).to_jsonld()
+
+        assert "trov:disclaimer" not in written
+        assert "trov:limitation" not in written
+
+    @pytest.mark.parametrize(
+        "key, value, message",
+        [
+            ("trov:disclaimer", ["One", "Two"], "trov:disclaimer must be one string"),
+            ("trov:disclaimer", {"@value": "x", "@language": "en"}, "one string"),
+            ("trov:disclaimer", 3, "one string"),
+            ("trov:limitation", {"@value": "x"}, "trov:limitation must be an array"),
+            # tro-checks: multivalued-property-in-array, even with one value.
+            ("trov:limitation", "No GPU", "trov:limitation must be an array"),
+            ("trov:limitation", ["ok", 3], "array of strings"),
+            ("trov:limitation", [["nested"]], "array of strings"),
+        ],
+    )
+    def test_profile_refused(self, key, value, message):
+        with pytest.raises(ValueError, match=f"TRS profile .*{message}"):
+            TrustedResearchSystem.from_profile({key: value})
+
+    @pytest.mark.parametrize(
+        "key, value",
+        [
+            ("trov:disclaimer", {"@value": "x", "@language": "en"}),
+            ("trov:limitation", ["ok", {"@value": "x"}]),
+            ("trov:limitation", "No GPU"),
+        ],
+    )
+    def test_declaration_loads_but_is_not_saved(self, tmp_path, key, value):
+        data = _make_tro().to_jsonld()
+        data["@graph"][0]["trov:wasAssembledBy"][key] = value
+
+        tro = TransparentResearchObject.from_jsonld(data)
+
+        assert tro.to_jsonld()["@graph"][0]["trov:wasAssembledBy"][key] == value
+        with pytest.raises(ValueError, match=f"TRS {key} must be"):
+            tro.save(tmp_path / "tro.jsonld")
+
+    def test_round_trip(self, tmp_path):
+        tro = _make_tro()
+        path = tmp_path / "tro.jsonld"
+
+        tro.save(path)
+        loaded = TransparentResearchObject.load(path)
+
+        assert loaded.trs.disclaimer == PROFILE["trov:disclaimer"]
+        assert loaded.trs.limitation == PROFILE["trov:limitation"]
+        assert loaded.to_jsonld() == tro.to_jsonld()
+
+
 class TestAddPerformance:
     def test_procedure_and_command_recorded(self):
         tro = _make_tro()
@@ -578,34 +646,36 @@ class TestReport:
         assert "Disclaimer" not in report
         assert "Limitations" not in report
 
-    def test_single_limitation_string(self, tmp_path):
-        profile = tmp_path / "trs.jsonld"
-        profile.write_text(json.dumps({**PROFILE, "trov:limitation": "No GPU"}))
-        tro = TRO(filepath=str(tmp_path / "tro.jsonld"), profile=str(profile))
-        tro.save()
+    def test_bare_limitation_string_shown(self, tmp_path):
+        # A profile is refused one, but a loaded declaration may hold it.
+        path = tmp_path / "tro.jsonld"
+        TRO(filepath=str(path)).save()
+        data = json.loads(path.read_text())
+        data["@graph"][0]["trov:wasAssembledBy"]["trov:limitation"] = "No GPU"
+        path.write_text(json.dumps(data))
 
-        report = self._report(tmp_path, tmp_path / "tro.jsonld")
+        report = self._report(tmp_path, path)
 
         assert "### Limitations\n\n- No GPU\n" in report
 
     def test_language_tagged_values_shown_as_text(self, tmp_path):
-        profile = tmp_path / "trs.jsonld"
-        profile.write_text(
-            json.dumps(
-                {
-                    **PROFILE,
-                    "trov:disclaimer": {"@value": "Nothing more", "@language": "en"},
-                    "trov:limitation": [
-                        {"@value": "No GPU", "@language": "en"},
-                        "No clock",
-                    ],
-                }
-            )
+        # A profile is refused these, but a loaded declaration may hold them;
+        # the report shows them as text all the same.
+        path = tmp_path / "tro.jsonld"
+        TRO(filepath=str(path)).save()
+        data = json.loads(path.read_text())
+        data["@graph"][0]["trov:wasAssembledBy"].update(
+            {
+                "trov:disclaimer": {"@value": "Nothing more", "@language": "en"},
+                "trov:limitation": [
+                    {"@value": "No GPU", "@language": "en"},
+                    "No clock",
+                ],
+            }
         )
-        tro = TRO(filepath=str(tmp_path / "tro.jsonld"), profile=str(profile))
-        tro.save()
+        path.write_text(json.dumps(data))
 
-        report = self._report(tmp_path, tmp_path / "tro.jsonld")
+        report = self._report(tmp_path, path)
 
         assert "### Disclaimer\n\nNothing more\n" in report
         assert "### Limitations\n\n- No GPU\n- No clock\n" in report
@@ -674,7 +744,7 @@ class TestReport:
             {"@id": RUN, "rdfs:comment": "<b>bold</b>"},
             **{
                 "trov:disclaimer": "# Not audited\n- really",
-                "trov:limitation": "1. *first*",
+                "trov:limitation": ["1. *first*"],
             },
         )
         tro.save()

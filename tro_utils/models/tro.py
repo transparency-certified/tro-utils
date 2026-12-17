@@ -246,7 +246,8 @@ class TransparentResearchObject(TROVModel):
                 if a capability or attribute has a ``trov:`` type TROV does
                 not define for it, if an operating procedure does not
                 conform or a performance's ``trov:procedure`` names none of
-                the TRS's, if the extra context rebinds a reserved prefix, or
+                the TRS's, if the TRS's ``trov:disclaimer`` or
+                ``trov:limitation`` is not strings, if the extra context rebinds a reserved prefix, or
                 the creator claims the TRS ``@id`` for another agent.  See
                 :func:`~tro_utils.models.trs.validate_trs_id` and
                 :func:`~tro_utils.models.trs.validate_capability_id`.
@@ -257,6 +258,7 @@ class TransparentResearchObject(TROVModel):
         self._validate_performance_attribute_warrants()
         self._validate_attribute_warrants()
         self._validate_procedures()
+        self._validate_trs_statements()
         validate_extra_context(self.extra_context)
         self._validate_creator()
         # The signature covers the LF-terminated serialization, so keep it
@@ -642,6 +644,19 @@ class TransparentResearchObject(TROVModel):
             f"{procedure!r} is not an operating procedure of the TRS; it "
             f"declares {[p.procedure_id for p in self.trs.procedures]}"
         )
+
+    def _validate_trs_statements(self) -> None:
+        """Check the TRS's ``trov:disclaimer`` and ``trov:limitation``, as a
+        profile is checked when it loads.
+
+        Raises:
+            ValueError: If either is not a string, or limitations not an
+                array of strings.  See
+                :meth:`~tro_utils.models.trs.TrustedResearchSystem.statement_problems`.
+        """
+        problems = self.trs.statement_problems()
+        if problems:
+            raise ValueError(f"TRS {problems[0]}")
 
     def _validate_procedures(self) -> None:
         """Check the TRS's operating procedures, and each performance's

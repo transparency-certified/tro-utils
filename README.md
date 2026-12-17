@@ -202,9 +202,13 @@ allow:
   IRI not under `trov`, and not a TROV term written in full, and an `@type`,
   if given, of `trov:OperatingProcedure`; no two may share an `@id`.
   `rdfs:label` and `rdfs:comment` are each at most one plain string, and
-  `rdfs:seeAlso` at most one `{"@id": ...}` reference. A
-  declaration whose procedures, or whose performance's `trov:procedure` or
-  `trov:command`, break these rules — a procedure given as a bare IRI rather
+  `rdfs:seeAlso` at most one `{"@id": ...}` reference. The TRS's
+  `trov:disclaimer` is one string, and its `trov:limitation` an array of
+  strings, one per limitation, even when there is one, as tro-checks
+  requires; a profile giving either in another form is refused when it
+  loads. A
+  declaration whose procedures, disclaimer or limitations, or whose
+  performance's `trov:procedure` or `trov:command`, break these rules — a procedure given as a bare IRI rather
   than a node, or a `trov:procedure` naming no procedure of the TRS, say —
   loads but cannot be saved.
 - **`performance add` reports a missing capability or an unknown procedure
