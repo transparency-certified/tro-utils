@@ -221,11 +221,12 @@ tro-utils [GLOBAL OPTIONS] attribute add ATTRIBUTE_TYPE [-w WARRANT ...]
 tro-utils [GLOBAL OPTIONS] attribute list
 ```
 `add` records a TRO attribute, a transparency claim about the TRO as a whole, under
-`trov:hasAttribute`. TROV warrants it by capabilities of the TRS, directly or through
-attributes of the TRO's performances. `-w` gives the `@id` of each capability or
-performance attribute that warrants it, and can be repeated. Without `-w`, it is warranted
-by the TRS capability that warrants ATTRIBUTE_TYPE, which the TRS must declare.
-`trov:IdentifiesAllInputData` is warranted by performance attributes only, so it needs `-w`:
+`trov:hasAttribute`, warranted as TROV says for its type. `trov:IdentifiesAllInputData` is
+warranted by attributes of the TRO's performances; every other type by a TRS capability of
+the type TROV pairs with it (see [Enums](#enums)). `-w` gives the `@id` of each warrant, and
+can be repeated. Without `-w`, the attribute is warranted by the TRS capability of the
+paired type, which the TRS must declare; `trov:IdentifiesAllInputData` has no default, so
+it needs `-w`:
 
 ```bash
 tro-utils --declaration my.jsonld attribute add trov:CodeIncludedInTROPackage

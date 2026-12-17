@@ -79,17 +79,32 @@ class TestAddAttribute:
 
     def test_several_warrants(self):
         tro = _make_tro()
-
-        attr = tro.add_attribute(
-            TROAttributeType.CODE_INCLUDED,
-            warranted_by=[CODE_CAP, "trp/0/attribute/0"],
+        utc = datetime.timezone.utc
+        tro.add_performance(
+            start_time=datetime.datetime(2024, 1, 1, 12, 0, tzinfo=utc),
+            end_time=datetime.datetime(2024, 1, 1, 13, 0, tzinfo=utc),
+            attrs=[TRPAttribute.NET_ISOLATION],
         )
 
-        assert attr.warranted_by_ids == [CODE_CAP, "trp/0/attribute/0"]
+        attr = tro.add_attribute(
+            TROAttributeType.IDENTIFIES_ALL_INPUT,
+            warranted_by=["trp/0/attribute/0", "trp/1/attribute/0"],
+        )
+
+        assert attr.warranted_by_ids == ["trp/0/attribute/0", "trp/1/attribute/0"]
         warrants = tro.to_jsonld()["@graph"][0]["trov:hasAttribute"][0][
             "trov:warrantedBy"
         ]
-        assert warrants == [{"@id": CODE_CAP}, {"@id": "trp/0/attribute/0"}]
+        assert warrants == [{"@id": "trp/0/attribute/0"}, {"@id": "trp/1/attribute/0"}]
+
+    def test_capability_paired_type_not_by_a_performance_attribute(self):
+        """The six types TROV pairs with a capability take that capability
+        directly, not a performance attribute."""
+        with pytest.raises(ValueError, match="not by the performance attribute"):
+            _make_tro().add_attribute(
+                TROAttributeType.CODE_INCLUDED,
+                warranted_by=[CODE_CAP, "trp/0/attribute/0"],
+            )
 
     def test_missing_capability(self):
         with pytest.raises(ValueError, match="CanExcludeInputs"):
@@ -558,3 +573,47 @@ def test_report_capabilities_show_trov_names(tmp_path):
         f"| trov:CanEnsureCodeIncludedInTROPackage, ex:Archive | {CODE_CAP} |"
         in report.read_text()
     )
+
+
+class TestPerformanceAttributeWarrantsOnSave:
+    """A performance claiming an attribute is warranted by a capability of
+    the type TROV pairs with it -- on save as on add."""
+
+    def _jsonld_with_warrant(self, warrant):
+        jld = _make_tro().to_jsonld()
+        jld["@graph"][0]["trov:hasPerformance"][0]["trov:hasPerformanceAttribute"][0][
+            "trov:warrantedBy"
+        ] = {"@id": warrant}
+        return jld
+
+    @pytest.mark.parametrize(
+        "warrant, message",
+        [
+            (CODE_CAP, "is not a 'trov:CanProvideInternetIsolation' capability"),
+            ("https://trs.example.org/elsewhere", "is not a capability of the TRS"),
+        ],
+    )
+    def test_save_refuses(self, tmp_path, warrant, message):
+        tro = TransparentResearchObject.from_jsonld(self._jsonld_with_warrant(warrant))
+        with pytest.raises(ValueError, match=f"trp/0/attribute/0: .*{message}"):
+            tro.save(tmp_path / "tro.jsonld")
+
+    def test_save_accepts_the_paired_capability_in_either_form(self, tmp_path):
+        jld = self._jsonld_with_warrant(ISOLATION_CAP)
+        graph = jld["@graph"][0]
+        graph["trov:wasAssembledBy"]["trov:hasCapability"][1][
+            "@id"
+        ] = "trov:CanProvideInternetIsolation"
+        graph["trov:hasPerformance"][0]["trov:hasPerformanceAttribute"][0][
+            "trov:warrantedBy"
+        ] = {"@id": TROV + "CanProvideInternetIsolation"}
+
+        TransparentResearchObject.from_jsonld(jld).save(tmp_path / "tro.jsonld")
+
+    def test_save_accepts_custom_type_warranted_by_any_capability(self, tmp_path):
+        jld = self._jsonld_with_warrant(CODE_CAP)
+        jld["@graph"][0]["trov:hasPerformance"][0]["trov:hasPerformanceAttribute"][0][
+            "@type"
+        ] = "ex:Audited"
+
+        TransparentResearchObject.from_jsonld(jld).save(tmp_path / "tro.jsonld")

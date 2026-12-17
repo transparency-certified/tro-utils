@@ -26,7 +26,7 @@ It uses the `Click` library to define commands and options. Here's a summary of 
 
    - `performance`: Manages performances in the TRO. Subcommands: `add` (adds a performance to the TRO) and `list` (lists the performances recorded in the TRO; `-v` also shows start/end times, accessed and contributed arrangements with their mount paths, and performance attributes).
 
-   - `attribute`: Manages TRO attributes, transparency claims about the TRO as a whole, recorded under `trov:hasAttribute`. Subcommands: `add` (records an attribute; by default it is warranted by the TRS capability that warrants its type, and `-w` names the capabilities or performance attributes that warrant it instead) and `list` (lists the attributes with their warrants).
+   - `attribute`: Manages TRO attributes, transparency claims about the TRO as a whole, recorded under `trov:hasAttribute`. Subcommands: `add` (records an attribute, warranted as TROV says for its type: by a TRS capability of the type TROV pairs with it, found by default or named with `-w`, or, for `trov:IdentifiesAllInputData`, by the performance attributes named with `-w`) and `list` (lists the attributes with their warrants).
 
    - `sign`: Signs the TRO. This records the public half of the signing key as `trov:publicKey` and the signing mechanism as `trov:signingMechanism` (`trov:GPGSigning`) in the declaration, saves the declaration, and then produces the signature and the RFC 3161 timestamp over it.
 
@@ -169,10 +169,16 @@ allow:
   `trov:CodeIncludedInTROPackage`) describe the TRO as a whole, and TROV does
   not allow them on a performance; tro-checks reports a declaration carrying
   one. Record them with the new `attribute add`, which puts them under
-  `trov:hasAttribute`. A declaration whose TRO attributes are not backed by
-  anything in it — an empty `trov:warrantedBy`, a warrant naming nothing in
-  the declaration, or a capability of the wrong type — loads but cannot be
-  saved.
+  `trov:hasAttribute`.
+- **A claim must be warranted as TROV says, or the declaration cannot be
+  saved.** A performance attribute must be warranted by a TRS capability of
+  the type TROV pairs with it (`trov:InternetAccessRecording` by a
+  `trov:CanRecordInternetAccess` capability), which `performance add` already
+  required. A TRO attribute must be warranted by a capability of the type
+  TROV pairs with it, or, for `trov:IdentifiesAllInputData`, by performance
+  attributes. A loaded declaration that breaks this — or has an empty
+  `trov:warrantedBy`, or a warrant naming nothing in the declaration — loads
+  but cannot be saved.
   `trov:RequiredInputDataExistsBeforeRun` and `trov:InternetAccessDetection`
   are gone, as no version of TROV defines them.
 - **`--extra-context` cannot rebind `rdf`, `rdfs`, `trov` or `schema`.**
