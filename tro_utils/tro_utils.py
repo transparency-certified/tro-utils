@@ -27,7 +27,7 @@ from .models import TransparentResearchObject
 from .models.tro import GPG_SIGNING, validate_extra_context
 from .models.agent import ORGANIZATION, Agent
 from .models.trs import TrustedResearchSystem
-from .models.vocabulary import as_list, compact_trov, trov_key_problem, trov_keys
+from .models.vocabulary import as_list, compact_trov
 from .trs_keys import TRSKeyList, normalize_fingerprint
 
 #: TRACE logo shown in report headers, bundled so reports don't depend on a
@@ -615,12 +615,6 @@ class TRO:
         with open(self.tro_filename, "rb") as fp:
             declaration = fp.read()
         public_key = self._model.trs.public_key
-        # A key given twice, or under another TROV version, is read as none.
-        problem = trov_key_problem(
-            self._model.trs.extra_fields, "trov:publicKey", public_key is not None
-        )
-        if problem is not None:
-            raise RuntimeError(f"The TRO's TRS {problem}")
 
         if use_embedded_key and not public_key:
             raise RuntimeError("The TRO does not embed a public key")
@@ -842,15 +836,6 @@ class TRO:
     # Report generation
     # ------------------------------------------------------------------
 
-    def _trs_statement_texts(self, term):
-        """Return the text of every value the TRS's declaration gives for
-        *term*, ``trov:disclaimer`` or ``trov:limitation``, under every key
-        naming it; see :func:`_literal_texts`."""
-        trs = self._model.trs.to_jsonld()
-        return [
-            text for key in trov_keys(trs, term) for text in _literal_texts(trs[key])
-        ]
-
     def generate_report(self, template, report):
         graph = self.data["@graph"][0]
         artifact_lookup = {a.artifact_id: a for a in self._model.composition.artifacts}
@@ -960,11 +945,11 @@ class TRO:
                 for cap in self._model.trs.capabilities
             ],
             "procedures": procedures,
-            # As the declaration states them, under any spelling: a loaded
-            # one may give a statement twice, or in a form save() refuses,
-            # and the report must not hide what it signs.
-            "disclaimer": self._trs_statement_texts("trov:disclaimer"),
-            "limitations": self._trs_statement_texts("trov:limitation"),
+            # As the declaration states them: a loaded one may give them in
+            # a form save() refuses, and the report must not hide what it
+            # signs.
+            "disclaimer": _literal_texts(self._model.trs.disclaimer),
+            "limitations": _literal_texts(self._model.trs.limitation),
             "attributes": [
                 {
                     "type": compact_trov(attr.attribute_type),

@@ -9,8 +9,6 @@ from typing import Any
 from .trs import EXAMPLE_CAPABILITY_ID
 from .vocabulary import (
     as_list,
-    null_trov_keys,
-    read_trov_key,
     reference_id,
     single_type,
 )
@@ -192,11 +190,9 @@ class TrustedResearchPerformance(TROVModel):
     def from_jsonld(cls, data: dict[str, Any]) -> "TrustedResearchPerformance":
         """Deserialise from a JSON-LD performance dict.
 
-        ``trov:procedure`` and ``trov:command`` are read under their
-        ``trov:`` names or in full, and dropped when ``null``, as JSON-LD
-        ignores them.  One that is not one reference, or not
-        one string, or that is given under both names, is kept as written
-        in :attr:`extra_attributes`, where ``save()`` reports it.
+        A ``trov:procedure`` that is not one reference, or a
+        ``trov:command`` that is not one string, is kept as written in
+        :attr:`extra_attributes`, where ``save()`` reports it.
 
         Args:
             data: Dict with ``@id``, optional timing keys, arrangement refs, etc.
@@ -231,18 +227,14 @@ class TrustedResearchPerformance(TROVModel):
             "trov:contributedToArrangement",
         }
 
-        procedure_key, procedure = read_trov_key(data, "trov:procedure")
-        procedure_id = reference_id(procedure)
+        procedure_id = reference_id(data.get("trov:procedure"))
         if procedure_id is not None:
-            known_keys.add(procedure_key)
-        command_key, command = read_trov_key(data, "trov:command")
+            known_keys.add("trov:procedure")
+        command = data.get("trov:command")
         if isinstance(command, str):
-            known_keys.add(command_key)
+            known_keys.add("trov:command")
         else:
             command = None
-        # JSON-LD ignores a property whose value is null, so it is dropped.
-        for term in ("trov:procedure", "trov:command"):
-            known_keys.update(null_trov_keys(data, term))
         extra = {k: v for k, v in data.items() if k not in known_keys}
 
         return cls(

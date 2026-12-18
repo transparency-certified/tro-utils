@@ -10,18 +10,11 @@ from ._base import TROVModel
 from .vocabulary import (
     RDF_TYPE,
     expand_iri,
-    is_reserved_iri,
     as_list,
     compact_trov,
     is_trov_term,
     reference_id,
     single_type,
-    null_trov_keys,
-    read_trov_key,
-    trov_key_problem,
-    trov_keys,
-    trov_name,
-    type_names_problem,
     validate_trov_types,
 )
 
@@ -42,36 +35,21 @@ def refused_extra_keys(
     typed fields, other than those in *allowed*.
 
     They are written into the declaration unchecked, so none may say
-    anything about the node's identity or type, or anything TROV defines
-    about any node.  Each key is checked by what it means (see
-    :func:`~tro_utils.models.vocabulary.expand_iri`), not how it is spelled,
-    and so is every key of a node nested in one's value.  Refused are:
-
-    * a JSON-LD keyword, but those of a value or list object, a nested
-      node's ``@id`` and, if it has none, its ``@type``, which must be names
-      (see :func:`~tro_utils.models.vocabulary.type_names_problem`);
-    * any key beside a nested node's ``@id``, which would say something
-      about the node it names;
-    * ``rdf:type``, which would give the node a second type;
-    * a TROV term, whose meaning tro-utils would not read from there;
-    * on the node itself, another spelling of one of *typed*, the keys its
-      typed fields are written under, which would give that property twice.
-
-    Returns:
-        The refused keys; one in a nested node as a path, such as
-        ``"schema:owner > trov:hasArtifact"``.
+    anything about the node's identity or type, or anything TROV defines:
+    a JSON-LD keyword, ``rdf:type``, which would give the node a second
+    type, a TROV term, whose meaning tro-utils would not read from there,
+    or another spelling of one of *typed*, the keys its typed fields are
+    written under, which would give that property twice.  Each key is
+    checked by what it means (see
+    :func:`~tro_utils.models.vocabulary.expand_iri`), not how it is spelled.
     """
     meant = {expand_iri(key) for key in typed}
-    refused = []
-    for key, value in extra_fields.items():
-        if key in allowed:
-            continue
-        iri = expand_iri(key)
-        if _refused_key(iri) or iri in meant:
-            refused.append(key)
-        else:
-            refused.extend(f"{key} > {path}" for path in _refused_nested(value))
-    return refused
+    return [
+        key
+        for key in extra_fields
+        if key not in allowed
+        and (_refused_key(expand_iri(key)) or expand_iri(key) in meant)
+    ]
 
 
 def _refused_key(iri: Any) -> bool:
@@ -80,66 +58,6 @@ def _refused_key(iri: Any) -> bool:
     return not isinstance(iri, str) or (
         iri.startswith("@") or iri == RDF_TYPE or is_trov_term(iri)
     )
-
-
-# The keys a value object may have; it is a literal, so says nothing about
-# any node.
-_VALUE_OBJECT_KEYS = {"@value", "@language", "@direction", "@type"}
-
-
-def _refused_nested(value: Any):
-    """Yield the path of each key :func:`refused_extra_keys` refuses in the
-    nodes within *value*.
-
-    A value object, such as ``{"@value": ..., "@language": "en"}``, may have
-    only the keys of one, and a list object only its ``@list`` or ``@set``,
-    whose items are checked in turn.  A node is checked as the node itself
-    is, but may also give an ``@id``, and an ``@type`` that is a name or a
-    list of names; which nodes it may describe so is left to
-    :meth:`TrustedResearchSystem.described_nodes_problem`.
-    """
-    if isinstance(value, list):
-        for item in value:
-            yield from _refused_nested(item)
-    elif not isinstance(value, dict):
-        return
-    elif "@value" in value:
-        for key, item in value.items():
-            if key not in _VALUE_OBJECT_KEYS or (
-                key == "@type" and not isinstance(item, str)
-            ):
-                yield key
-    elif "@list" in value or "@set" in value:
-        for key, item in value.items():
-            if key in ("@list", "@set"):
-                yield from (f"{key} > {path}" for path in _refused_nested(item))
-            else:
-                yield key
-    else:
-        for key, item in value.items():
-            if key == "@id":
-                continue
-            if key == "@type":
-                if type_names_problem(item) is not None:
-                    yield key
-            elif _refused_key(expand_iri(key)):
-                yield key
-            else:
-                yield from (f"{key} > {path}" for path in _refused_nested(item))
-
-
-def _described_nodes(value: Any):
-    """Yield the path to, and the ``@id`` of, each node within *value* that
-    has an ``@id`` and says something about the node it names."""
-    if isinstance(value, list):
-        for item in value:
-            yield from _described_nodes(item)
-    elif isinstance(value, dict) and "@value" not in value:
-        if "@id" in value and len(value) > 1:
-            yield [], value["@id"]
-        for key, item in value.items():
-            for path, named in _described_nodes(item):
-                yield [key, *path], named
 
 
 def cannot_carry(refused: list[str], node: str, trov_term: str = "a TROV term") -> str:
@@ -153,15 +71,13 @@ def cannot_carry(refused: list[str], node: str, trov_term: str = "a TROV term") 
     """
     return (
         f"has keys it cannot carry: {refused}; other keys may describe the "
-        f"{node}, but none, nor any key of a node within one, may be a "
-        f"JSON-LD keyword, rdf:type or {trov_term}, nor another spelling of "
-        f"a property the {node} gives"
+        f"{node}, but none may be a JSON-LD keyword, rdf:type or "
+        f"{trov_term}, nor another spelling of a property the {node} gives"
     )
 
 
-# The TROV properties of a TRS, by their trov: names, and the typed field
-# each is held in.  They are read under their trov: names or in full; see
-# _read_trov_terms().
+# The TROV properties of a TRS, by the trov: names they are read under, and
+# the typed field each is held in.
 _TROV_FIELDS = {
     "trov:publicKey": "public_key",
     "trov:hasCapability": "capabilities",
@@ -347,34 +263,6 @@ def _first_duplicate(ids: list[Any]) -> Any:
     return None
 
 
-def duplicate_procedure_id(procedures: list["OperatingProcedure"]) -> Any:
-    """Return the first ``@id`` two of *procedures* share, or ``None``.
-
-    The ids must already be valid (see :func:`validate_procedure_id`): none
-    is a TROV term, so each is written one way only and compared as is.
-    """
-    return _first_duplicate([procedure.procedure_id for procedure in procedures])
-
-
-def duplicate_capability_id(capabilities: list["TRSCapability"]) -> Any:
-    """Return the first ``@id`` two of *capabilities* share, or ``None``.
-
-    In RDF the two would be one node, of both their types.  The ids must
-    already be valid (see :func:`validate_capability_id`): none is a TROV
-    term, so each is written one way only and compared as is.
-    """
-    return _first_duplicate([capability.capability_id for capability in capabilities])
-
-
-def duplicate_custom_term_id(custom_terms: list["CustomTerm"]) -> Any:
-    """Return the first ``@id`` two of *custom_terms* share, or ``None``.
-
-    The ids must already be valid (see :meth:`CustomTerm.problems`): none
-    is a TROV term, so they are compared as written.
-    """
-    return _first_duplicate([term.term_id for term in custom_terms])
-
-
 def capability_named_as_custom_term(
     capabilities: list["TRSCapability"], custom_terms: list["CustomTerm"]
 ) -> Any:
@@ -426,69 +314,6 @@ def custom_type_problem(
     )
 
 
-def _read_trov_terms(node: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """Return the TROV properties of a TRS from *node*, by their ``trov:``
-    names, and the keys they were read from.
-
-    Each is read whether written as a ``trov:`` name or as a full IRI; see
-    :func:`~tro_utils.models.vocabulary.read_trov_key`.  One given under
-    both spellings, or under another TROV version's namespace, is not read:
-    it stays among the TRS's other keys, and :func:`trov_fields_problem`
-    reports it.
-
-    A key whose value is ``null`` is dropped, under any spelling and
-    whatever else is given: JSON-LD ignores a property whose value is
-    ``null``.
-    """
-    values: dict[str, Any] = {}
-    read: list[str] = []
-    for term in _TROV_FIELDS:
-        key, value = read_trov_key(node, term)
-        if key is not None:
-            values[term] = value
-            read.append(key)
-        read.extend(null_trov_keys(node, term))
-    return values, read
-
-
-def trov_fields_problem(
-    rest: dict[str, Any],
-    given: dict[str, bool],
-    disclaimer: Any,
-    limitation: Any,
-) -> str | None:
-    """Return everything wrong with how a TRS gives its TROV properties,
-    and with its ``trov:disclaimer`` and ``trov:limitation``, in one
-    message, or ``None``.
-
-    This is the check a profile gets when it loads and a TRS gets on save.
-
-    Args:
-        rest: The TRS's keys other than those its TROV properties were read
-            from (see :func:`_read_trov_terms`); a key there naming one is
-            given twice, under another TROV version, or outside its typed
-            field.
-        given: For each ``trov:`` name in :data:`_TROV_FIELDS`, whether the
-            TRS has a value for it.
-        disclaimer: The ``trov:disclaimer`` value as written, or ``None``.
-        limitation: The ``trov:limitation`` value as written, or ``None``.
-    """
-    problems = []
-    for term, field_name in _TROV_FIELDS.items():
-        problem = trov_key_problem(rest, term, given.get(term, False))
-        if problem is None and trov_keys(rest, term):
-            problem = (
-                f"{term} is in extra_fields; set "
-                f"TrustedResearchSystem.{field_name} instead"
-            )
-        if problem is not None:
-            problems.append(problem)
-    problem = statement_problem(disclaimer, limitation)
-    if problem is not None:
-        problems.append(problem)
-    return "; ".join(problems) or None
-
-
 # What profiles written before 0.5.0 gave the TRS under trov: names, which
 # TROV never defined, and the schema.org property each stood for.
 _LEGACY_TRS_KEYS = {
@@ -504,32 +329,25 @@ def extra_fields_problem(extra: dict[str, Any]) -> str | None:
     """Return what is wrong with the keys of a TRS outside its typed fields,
     or ``None``.
 
-    None may be one :func:`refused_extra_keys` refuses.  A key naming one of
-    the TRS's own TROV properties is left to :func:`trov_fields_problem`,
-    which says what is wrong with it; any other TROV term is one TROV does
-    not define for a TRS -- ``trov:url`` or ``trov:owner``, say, which
-    releases before 0.5.0 wrote for schema.org properties.
+    None may be one :func:`refused_extra_keys` refuses.  The TRS's own TROV
+    properties are read under their ``trov:`` names only, so any TROV term
+    here is refused: one written in full, or one TROV does not define for a
+    TRS -- ``trov:url`` or ``trov:owner``, say, which releases before 0.5.0
+    wrote for schema.org properties.
     """
-    # Whatever its value, even null, or the version it is written under.
-    own = {term[len("trov:") :] for term in _TROV_FIELDS}
-    refused = [
-        key
-        for key in refused_extra_keys(
-            extra, typed=("schema:name", "schema:description")
-        )
-        if trov_name(expand_iri(key)) not in own
-    ]
+    refused = refused_extra_keys(extra, typed=("schema:name", "schema:description"))
     if not refused:
         return None
     renames = [
-        f"{key} -> {_LEGACY_TRS_KEYS[f'trov:{trov_name(expand_iri(key))}']}"
+        f"{key} -> {_LEGACY_TRS_KEYS[compact_trov(expand_iri(key))]}"
         for key in refused
-        if f"trov:{trov_name(expand_iri(key))}" in _LEGACY_TRS_KEYS
+        if compact_trov(expand_iri(key)) in _LEGACY_TRS_KEYS
     ]
     hint = f"; rename {', '.join(renames)}" if renames else ""
     return (
-        cannot_carry(refused, "TRS", "a TROV term TROV does not define for a TRS")
-        + f"; describe it with schema.org terms{hint}"
+        cannot_carry(refused, "TRS")
+        + f"; give TROV properties under their trov: names, and describe the "
+        f"TRS with schema.org terms{hint}"
     )
 
 
@@ -566,13 +384,6 @@ def statement_problem(disclaimer: Any, limitation: Any) -> str | None:
     (``multivalued-property-in-array``) and a value object such as
     ``{"@value": ..., "@language": "en"}`` in either.
 
-    A blank disclaimer, an empty array, or a blank limitation is refused
-    too: the report leaves blanks out, so a signed declaration would say
-    something its report does not show.  A TRS with nothing to state
-    leaves the property out.  So is a limitation given twice: the array is
-    a set in RDF, so the declaration's graph holds it once while the
-    report would list it twice.
-
     Args:
         disclaimer: The ``trov:disclaimer`` value as written, or ``None``.
         limitation: The ``trov:limitation`` value as written, or ``None``.
@@ -580,26 +391,17 @@ def statement_problem(disclaimer: Any, limitation: Any) -> str | None:
     Returns:
         Every problem, in one message, so that both can be fixed at once.
     """
-
-    def is_text(value: Any) -> bool:
-        return isinstance(value, str) and bool(value.strip())
-
     problems = []
-    if disclaimer is not None and not is_text(disclaimer):
-        problems.append(
-            f"trov:disclaimer must be one non-blank string; got {disclaimer!r}"
-        )
+    if disclaimer is not None and not isinstance(disclaimer, str):
+        problems.append(f"trov:disclaimer must be one string; got {disclaimer!r}")
     if limitation is not None and not (
         isinstance(limitation, list)
-        and limitation
-        and all(is_text(item) for item in limitation)
+        and all(isinstance(item, str) for item in limitation)
     ):
         problems.append(
-            f"trov:limitation must be an array of non-blank strings, one per "
+            f"trov:limitation must be an array of strings, one per "
             f"limitation, even when there is one; got {limitation!r}"
         )
-    elif limitation is not None and len(set(limitation)) < len(limitation):
-        problems.append(f"trov:limitation repeats a limitation; got {limitation!r}")
     return "; ".join(problems) or None
 
 
@@ -770,8 +572,8 @@ class CustomTerm(TROVModel):
         ``trov:TRSCapabilityType`` or ``trov:TRPAttributeType``, as
         tro-checks requires (``custom-terms-not-trov``,
         ``custom-term-superclasses-extensible``).  No other key may be one
-        :func:`refused_extra_keys` refuses, but ``@type``, which may name
-        any class but a TROV one.
+        :func:`refused_extra_keys` refuses, but ``@type``: a custom term is
+        a class, and may say so, e.g. with ``rdfs:Class``.
         """
         problems = []
         if not is_conforming_trs_owned_id(self.term_id):
@@ -787,18 +589,11 @@ class CustomTerm(TROVModel):
                 f"{CUSTOM_PERFORMANCE_ATTRIBUTE_TYPE!r}, such as "
                 f'{{"@id": "{CUSTOM_CAPABILITY_TYPE}"}}; got {self.subclass_of!r}'
             )
-        # A custom term is a class, and may say so with @type, e.g.
-        # rdfs:Class: one name or a list of names, none a TROV class, which
-        # would make it a TROV node.
         refused = refused_extra_keys(
             self.extra_fields, typed=("rdfs:subClassOf",), allowed=("@type",)
         )
         if refused:
             problems.append(cannot_carry(refused, "term"))
-        if "@type" in self.extra_fields:
-            problem = type_names_problem(self.extra_fields["@type"])
-            if problem is not None:
-                problems.append(problem)
         return problems
 
     def validate(self) -> None:
@@ -1059,12 +854,8 @@ class TrustedResearchSystem(TROVModel):
 
         Raises:
             ValueError: If *profile* is not a dict, if the resolved
-                identifier does not conform, if a capability, operating
-                procedure or custom term does not, if a capability's type
-                is neither TROV's nor declared as a custom capability type
-                (see :func:`custom_type_problem`), or if
-                ``trov:disclaimer`` or ``trov:limitation`` does not -- see
-                :func:`trov_fields_problem`.
+                identifier does not conform, or if the TRS does not -- see
+                :meth:`problems`.
         """
         if not isinstance(profile, dict):
             raise ValueError(f"A TRS profile is a JSON object; got {profile!r}")
@@ -1073,49 +864,13 @@ class TrustedResearchSystem(TROVModel):
 
         def entries(build, term):
             built = []
-            for entry in as_list(values.get(term)):
+            for entry in as_list(profile.get(term)):
                 try:
                     built.append(build(entry))
                 except ValueError as err:
                     problems.append(str(err))
             return built
 
-        values, read = _read_trov_terms(profile)
-        capabilities = entries(TRSCapability.from_profile_entry, "trov:hasCapability")
-        procedures = entries(
-            OperatingProcedure.from_profile_entry, "trov:hasOperatingProcedure"
-        )
-        custom_terms = entries(CustomTerm.from_profile_entry, "trov:customTerm")
-        duplicate = duplicate_procedure_id(procedures)
-        if duplicate is not None:
-            problems.append(
-                f"The TRS profile declares operating procedure "
-                f"{duplicate!r} more than once"
-            )
-        duplicate = duplicate_capability_id(capabilities)
-        if duplicate is not None:
-            problems.append(
-                f"The TRS profile declares capability {duplicate!r} more than once"
-            )
-        duplicate = duplicate_custom_term_id(custom_terms)
-        if duplicate is not None:
-            problems.append(
-                f"The TRS profile declares custom term {duplicate!r} more than once"
-            )
-        for capability in capabilities:
-            problem = custom_type_problem(
-                capability.capability_type, "capability", custom_terms
-            )
-            if problem is not None:
-                problems.append(
-                    f"TRS profile capability {capability.capability_id!r}: {problem}"
-                )
-        clash = capability_named_as_custom_term(capabilities, custom_terms)
-        if clash is not None:
-            problems.append(
-                f"TRS profile capability {clash!r} has the @id of a custom "
-                f"term the profile declares"
-            )
         resolved_id = UNIDENTIFIED_TRS_ID
         try:
             resolved_id = cls._resolve_profile_id(profile, trs_id)
@@ -1125,17 +880,17 @@ class TrustedResearchSystem(TROVModel):
             trs_id=resolved_id,
             name=profile.get("schema:name", ""),
             description=profile.get("schema:description", ""),
-            public_key=values.get("trov:publicKey"),
-            capabilities=capabilities,
-            procedures=procedures,
-            custom_terms=custom_terms,
-            disclaimer=values.get("trov:disclaimer"),
-            limitation=values.get("trov:limitation"),
-            extra_fields={
-                k: v
-                for k, v in profile.items()
-                if k not in _KNOWN_TRS_KEYS and k not in read
-            },
+            public_key=profile.get("trov:publicKey"),
+            capabilities=entries(
+                TRSCapability.from_profile_entry, "trov:hasCapability"
+            ),
+            procedures=entries(
+                OperatingProcedure.from_profile_entry, "trov:hasOperatingProcedure"
+            ),
+            custom_terms=entries(CustomTerm.from_profile_entry, "trov:customTerm"),
+            disclaimer=profile.get("trov:disclaimer"),
+            limitation=profile.get("trov:limitation"),
+            extra_fields=_extra_fields(profile),
             type_as_written=profile.get("@type"),
         )
         problems += [f"TRS profile {problem}" for problem in trs.problems()]
@@ -1143,97 +898,86 @@ class TrustedResearchSystem(TROVModel):
             raise ValueError("; ".join(problems))
         return trs
 
-    def problems(self, context: dict[str, Any] | None = None) -> list[str]:
-        """Return what keeps the TRS's own keys from conforming: its
-        ``@type`` (see :func:`trs_type_problem`), how it gives its TROV
-        properties and its disclaimer and limitations (see
-        :meth:`trov_fields_problem`), its other keys (see
-        :meth:`extra_fields_problem`), and the nodes any of the
-        declaration's other keys describe (see
-        :meth:`described_nodes_problem`).
+    def problems(self) -> list[str]:
+        """Return what keeps the TRS from conforming: its ``@type`` (see
+        :func:`trs_type_problem`), its disclaimer and limitations (see
+        :func:`statement_problem`), its other keys (see
+        :meth:`extra_fields_problem`), and its capabilities, operating
+        procedures and custom terms, each on its own and together: no two
+        may share an ``@id``, and a capability of a type of the TRS's own
+        needs it declared (see :func:`custom_type_problem`).
 
         This is the check a profile gets when it loads and a TRS gets on
-        save; its capabilities, procedures and custom terms are otherwise
-        checked apart.
-
-        Args:
-            context: The context the declaration is read with, by default
-                :data:`~tro_utils.models.vocabulary.CORE_CONTEXT`.
+        save.
         """
-        return [
-            problem
-            for problem in (
-                trs_type_problem(self.type_as_written),
-                self.trov_fields_problem(),
-                self.extra_fields_problem(),
-                self.described_nodes_problem(context),
+        problems = [
+            trs_type_problem(self.type_as_written),
+            statement_problem(self.disclaimer, self.limitation),
+            self.extra_fields_problem(),
+        ]
+        examples = (
+            (
+                "trov:hasCapability",
+                self.unreadable_capabilities,
+                f'{{"@id": "{EXAMPLE_CAPABILITY_ID}", '
+                f'"@type": "trov:CanProvideInternetIsolation"}}',
+            ),
+            (
+                "trov:hasOperatingProcedure",
+                self.unreadable_procedures,
+                '{"@id": "https://trs.example.org/procedure", '
+                '"@type": "trov:OperatingProcedure"}',
+            ),
+            (
+                "trov:customTerm",
+                self.unreadable_custom_terms,
+                '{"@id": "mytrs:CanProvideAuditLogging", '
+                '"rdfs:subClassOf": {"@id": "trov:TRSCapabilityType"}}',
+            ),
+        )
+        for term, unreadable, example in examples:
+            problems += [
+                f"{term} entry {entry!r} is not a node, such as {example}"
+                for entry in unreadable
+            ]
+        for capability in self.capabilities:
+            try:
+                validate_capability_id(
+                    capability.capability_id,
+                    f"capability @id for {capability.capability_type!r}",
+                )
+            except ValueError as err:
+                problems.append(str(err))
+            problems.append(capability.extra_fields_problem())
+            problem = custom_type_problem(
+                capability.capability_type, "capability", self.custom_terms
             )
-            if problem is not None
+            if problem is not None:
+                problems.append(f"capability {capability.capability_id!r}: {problem}")
+        problems += [
+            f"operating procedure {procedure.procedure_id!r}: {problem}"
+            for procedure in self.procedures
+            for problem in procedure.problems()
         ]
-
-    def described_nodes_problem(
-        self, context: dict[str, Any] | None = None
-    ) -> str | None:
-        """Return which nodes within the other keys of the TRS, its
-        capabilities, procedures and custom terms describe one they may
-        not, or ``None``.
-
-        A node there with an ``@id`` and other keys says something about the
-        node it names.  That may be anyone's, such as an owner named by an
-        ORCID, but not one the declaration itself defines, which would be
-        given a second type or superclass unchecked, nor a term of the rdf,
-        rdfs, schema.org or TROV vocabularies.  Both are compared by what
-        they mean under *context*, not how they are spelled.
-
-        Args:
-            context: The context the declaration is read with, by default
-                :data:`~tro_utils.models.vocabulary.CORE_CONTEXT`.
-        """
-        nodes = [
-            ("TRS", self.trs_id, self.extra_fields),
-            *(
-                ("capability", c.capability_id, c.extra_fields)
-                for c in self.capabilities
-            ),
-            *(("procedure", p.procedure_id, p.extra_fields) for p in self.procedures),
-            *(("custom term", t.term_id, t.extra_fields) for t in self.custom_terms),
+        problems += [
+            f"custom term {term.term_id!r}: {problem}"
+            for term in self.custom_terms
+            for problem in term.problems()
         ]
-        own = {expand_iri(node_id, context) for _, node_id, _ in nodes}
-        found = []
-        for kind, node_id, extra in nodes:
-            for key, value in extra.items():
-                for path, named in _described_nodes(value):
-                    iri = expand_iri(named, context)
-                    if not isinstance(iri, str) or iri in own or is_reserved_iri(iri):
-                        found.append(f"{kind} {node_id!r}: {' > '.join([key, *path])}")
-        if not found:
-            return None
-        return (
-            f"has nodes describing what they may not: {found}; a node within "
-            f"a key may have an @id beside other keys, but not one of a node "
-            f"the declaration defines (the TRS, a capability, procedure or "
-            f"custom term) nor a term of rdf, rdfs, schema.org or TROV; refer "
-            f"to one with an @id alone"
-        )
-
-    def trov_fields_problem(self) -> str | None:
-        """Return everything wrong with this TRS's TROV properties, as a
-        profile is checked when it loads; see :func:`trov_fields_problem`."""
-        given = {
-            "trov:publicKey": self.public_key is not None,
-            "trov:hasCapability": bool(
-                self.capabilities or self.unreadable_capabilities
-            ),
-            "trov:hasOperatingProcedure": bool(
-                self.procedures or self.unreadable_procedures
-            ),
-            "trov:disclaimer": self.disclaimer is not None,
-            "trov:limitation": self.limitation is not None,
-            "trov:customTerm": bool(self.custom_terms or self.unreadable_custom_terms),
-        }
-        return trov_fields_problem(
-            self.extra_fields, given, self.disclaimer, self.limitation
-        )
+        for kind, ids in (
+            ("capability", [c.capability_id for c in self.capabilities]),
+            ("operating procedure", [p.procedure_id for p in self.procedures]),
+            ("custom term", [t.term_id for t in self.custom_terms]),
+        ):
+            duplicate = _first_duplicate(ids)
+            if duplicate is not None:
+                problems.append(f"declares {kind} {duplicate!r} more than once")
+        clash = capability_named_as_custom_term(self.capabilities, self.custom_terms)
+        if clash is not None:
+            problems.append(
+                f"capability {clash!r} has the @id of a custom term the TRS declares"
+            )
+        return [problem for problem in problems if problem is not None]
 
     def extra_fields_problem(self) -> str | None:
         """Return what is wrong with the keys in :attr:`extra_fields`, or
@@ -1269,11 +1013,6 @@ class TrustedResearchSystem(TROVModel):
         }
         # Merge extra (vendor) fields first so typed fields can override
         result.update(self.extra_fields)
-        # A null one means nothing (see _read_trov_terms), and would stand
-        # in for a property the TRS does not have.
-        for term in _TROV_FIELDS:
-            if term in result and result[term] is None:
-                del result[term]
         result["trov:hasCapability"] = [
             *(cap.to_jsonld() for cap in self.capabilities),
             *self.unreadable_capabilities,
@@ -1310,30 +1049,26 @@ class TrustedResearchSystem(TROVModel):
         Returns:
             :class:`TrustedResearchSystem` instance.
         """
-        values, read = _read_trov_terms(data)
-        capability_entries = as_list(values.get("trov:hasCapability"))
+        capability_entries = as_list(data.get("trov:hasCapability"))
         capabilities = [
             TRSCapability.from_jsonld(cap)
             for cap in capability_entries
             if isinstance(cap, dict)
         ]
-        entries = as_list(values.get("trov:hasOperatingProcedure"))
+        entries = as_list(data.get("trov:hasOperatingProcedure"))
         procedures = [
             OperatingProcedure.from_jsonld(entry)
             for entry in entries
             if isinstance(entry, dict)
         ]
-        term_entries = as_list(values.get("trov:customTerm"))
-        extra = {
-            k: v for k, v in data.items() if k not in _KNOWN_TRS_KEYS and k not in read
-        }
+        term_entries = as_list(data.get("trov:customTerm"))
         return cls(
             # Read as-is: declarations predating this rule carry a bare
             # "trs", and they must stay loadable.
             trs_id=data.get("@id", UNIDENTIFIED_TRS_ID),
             name=data.get("schema:name", ""),
             description=data.get("schema:description", ""),
-            public_key=values.get("trov:publicKey"),
+            public_key=data.get("trov:publicKey"),
             capabilities=capabilities,
             procedures=procedures,
             custom_terms=[
@@ -1350,7 +1085,14 @@ class TrustedResearchSystem(TROVModel):
             ],
             type_as_written=data.get("@type"),
             # Read as written; save() reports a value that is not a string.
-            disclaimer=values.get("trov:disclaimer"),
-            limitation=values.get("trov:limitation"),
-            extra_fields=extra,
+            disclaimer=data.get("trov:disclaimer"),
+            limitation=data.get("trov:limitation"),
+            extra_fields=_extra_fields(data),
         )
+
+
+def _extra_fields(node: dict[str, Any]) -> dict[str, Any]:
+    """Return the keys of a TRS node other than those of its typed fields."""
+    return {
+        k: v for k, v in node.items() if k not in _KNOWN_TRS_KEYS | set(_TROV_FIELDS)
+    }

@@ -74,34 +74,25 @@ relative id such as `trs/capability/1` is rejected too, as is an `@id` two
 capabilities share: in RDF they would be one node of both types.
 Any other key on a capability, such as an `rdfs:label` or an `rdfs:seeAlso`
 link to the TRS's own description of how it provides the capability, is
-written into the declaration as given. A JSON-LD keyword such as
-`@context` or `@reverse`, `rdf:type`, or a TROV term is refused: each would
-change what the capability is, or say something about another node.
+written into the declaration as given.
 
 The TRS is a `schema:Organization`, so schema.org properties describe it.
 `schema:name` and `schema:description` map onto typed fields; every other key,
 schema.org or vendor-specific, is carried through to the declaration verbatim.
-The exceptions, refused when the profile loads, are a JSON-LD keyword such as
-`@context` or `@reverse`, `rdf:type`, a TROV term other than the TRS
-properties described here, and another spelling of `schema:name` or
-`schema:description`. Keys are checked by what they mean, not how they are
-spelled, and so are the keys of a node nested in a value, such as a
-`schema:owner` person: it may have an `@id` and an `@type`, but no other
-keyword, `rdf:type` or TROV term. A language-tagged or typed value
-(`{"@value": ..., "@language": "en"}`) and an `@list` or `@set` are fine. A
-nested node with an `@id` and other keys describes the node it names, so its
-`@id` may be anyone's, such as an owner's ORCID, but not one of the
-declaration's own nodes (the TRS, a capability, procedure or custom term) nor
-a term of rdf, rdfs, schema.org or TROV; refer to those by an `@id` alone. That includes `trov:name`, `trov:description`,
-`trov:owner`, `trov:contact` and `trov:url`, which profiles written before
-0.5.0 used: write `schema:name`, `schema:description`, `schema:owner`,
-`schema:email` and `schema:url`. The same rule covers the other keys of an
-operating procedure and of a `trov:customTerm` entry, which may also give an
-`@type`, such as `rdfs:Class`: a name or a list of names, none of them a
-keyword or a TROV class. The profile's own `@type` may be left out, as it
-usually is, or be `trov:TrustedResearchSystem`, `schema:Organization` or both,
-which is what is written; any other is refused. A profile's problems, those of
-its capabilities, procedures and custom terms included, are reported together.
+The profile's own `@type` may be left out, as it usually is, or be
+`trov:TrustedResearchSystem`, `schema:Organization` or both, which is what is
+written.
+
+The keys carried through, on the TRS, a capability, an operating procedure or
+a custom term, may not be a JSON-LD keyword such as `@context`, `rdf:type`, a
+TROV term other than the properties described here, or another spelling of a
+property the node already gives (`https://schema.org/name` beside
+`schema:name`, say): each would change what the node is, unchecked. The TROV
+properties are read under their `trov:` names only. Profiles written before
+0.5.0 used `trov:name`, `trov:description`, `trov:owner`, `trov:contact` and
+`trov:url`, which TROV never defined: write `schema:name`,
+`schema:description`, `schema:owner`, `schema:email` and `schema:url`. A
+profile's problems are reported together.
 
 A profile may also declare the operating procedures the TRS follows, which a
 performance can then name with `performance add --procedure`:
@@ -183,13 +174,8 @@ Specification does not describe them yet (see
 [trace-specification#55](https://github.com/transparency-certified/trace-specification/issues/55)),
 so tro-utils follows tro-checks, which refuses a bare string for
 `trov:limitation` and a language-tagged `{"@value": ..., "@language": ...}` in
-either. tro-utils also refuses a blank disclaimer, an empty array, and a blank
-or repeated limitation: a TRS with nothing to state leaves the property out.
-Either may be written as a `trov:` name or as a full IRI, but not both, and not
-under another TROV version's namespace. A profile breaking any of this is
-refused when it loads, and a declaration that does loads but cannot be saved.
-A `null` value is dropped, in a profile or a declaration, as JSON-LD ignores a
-property whose value is `null`.
+either. A profile breaking this is refused when it loads, and a declaration
+that does loads but cannot be saved.
 
 A bare relative reference such as `"trs"` does not qualify — it resolves
 against whichever document happens to contain it — and is rejected rather than
