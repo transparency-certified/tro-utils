@@ -54,6 +54,10 @@ the same identifier in every declaration that mentions it:
     {
       "@id": "https://wholetale.org/capability/internet-isolation",
       "@type": "trov:CanProvideInternetIsolation"
+    },
+    {
+      "@id": "https://wholetale.org/capability/code-included",
+      "@type": "trov:CanEnsureCodeIncludedInTROPackage"
     }
   ]
 }
@@ -152,13 +156,10 @@ its `rdfs:subClassOf` one reference to one of those two classes; no two entries
 may share an `@id`. A type is matched against the entries as written, so
 `mytrs:CanProvideAuditLogging` does not declare the same type written in full.
 Map the prefix with the global `--extra-context mytrs=https://example.org/mytrs#`.
-The extra context may add prefixes and terms of your own, and give a term's
-datatype. Each entry is checked by what it expands to: none may define a
-keyword such as `@vocab`, redefine a term of the `rdf`, `rdfs`, `schema` or
-`trov` vocabularies, or stand for a keyword, for a namespace or term of those
-vocabularies, or for part of one (`"w3": "http://www.w3.org/"`). A term
-defined as a node may give only `@id` and an `@type` that is a datatype or
-`@id`.
+As tro-checks requires, the extra context only maps prefixes to namespaces:
+absolute IRIs ending in `#` or `/`. `rdf`, `rdfs`, `schema` and `trov` keep
+their namespaces, and no other prefix may stand for one of them or part of one
+(`w3=http://www.w3.org/`).
 Every capability needs its own `@id`, a custom-typed one included: named by its
 type, it would be the same node as the type's entry here.
 A profile with an undeclared custom capability type is refused when it loads,
@@ -393,7 +394,7 @@ tro-utils --declaration my.jsonld attribute add trov:IdentifiesAllInputData \
 
 ```
 $ tro-utils --declaration my.jsonld attribute list
-Attribute(id=tro/attribute/0): trov:CodeIncludedInTROPackage (warranted by https://trs.example.org/code-included)
+Attribute(id=tro/attribute/0): trov:CodeIncludedInTROPackage (warranted by https://wholetale.org/capability/code-included)
 Attribute(id=tro/attribute/1): trov:IdentifiesAllInputData (warranted by trp/0/attribute/0)
 ```
 
@@ -409,6 +410,13 @@ This is the only command that needs a GPG key.
 tro-utils [GLOBAL OPTIONS] report -t TEMPLATE -o OUTPUT
 ```
 Renders a Jinja2 report template with an embedded workflow diagram.
+
+Text the TRS supplies (procedure labels, the disclaimer, limitations, commands) could
+otherwise break the Markdown it lands in, so templates are rendered with four extra filters:
+`md` escapes text so it shows as written, `cell` makes a value safe for a table cell (one
+line, `|` escaped), `code` writes it as a code span in a table cell, and `link_target` makes
+it safe as a `<...>` link destination. The bundled `tro_utils/default.jinja2` shows their use.
+A template using them renders only through `tro-utils report` or `TRO.generate_report`.
 
 ---
 
@@ -638,7 +646,7 @@ tro = TRO(
 )
 
 # Add an arrangement (scans a directory)
-tro.add_arrangement("/path/to/workdir", comment="Before workflow", ignore=[".git"])
+tro.add_arrangement("/path/to/workdir", comment="Before workflow", ignore_dirs=[".git"])
 
 # Or load a pre-computed snapshot (avoids rescanning an expensive directory)
 tro.add_arrangement_from_snapshot("/path/to/dataset.jsonld", comment="Static mount")
@@ -738,7 +746,9 @@ tro.save("output.jsonld")
 ```
 TransparentResearchObject          tro.py
 ├── TrustedResearchSystem          trs.py
-│   └── TRSCapability[]            trs.py
+│   ├── TRSCapability[]            trs.py
+│   ├── OperatingProcedure[]       trs.py
+│   └── CustomTerm[]               trs.py
 ├── TimeStampingAuthority          tsa.py   (optional)
 ├── ArtifactComposition            composition.py
 │   ├── ResearchArtifact[]         artifact.py

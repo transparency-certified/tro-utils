@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime
 import json
 import pathlib
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -67,88 +68,53 @@ GPG_SIGNING = "trov:GPGSigning"
 _JSONLD_CONTEXT = CORE_CONTEXT
 
 
+# A prefix: a name without a colon, so that it cannot redefine a term.
+_PREFIX_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-]*$")
+
+
 def validate_extra_context(extra_context: dict[str, Any]) -> None:
-    """Check that *extra_context* only adds prefixes and terms of its own.
+    """Check that *extra_context* only adds prefixes of its own.
 
-    The ``trov`` prefix in particular has to stay the namespace of the
-    version in ``trov:vocabularyVersion``, or the declaration disagrees with
-    itself and can no longer be read.
-
-    tro-utils checks what keys mean by expanding them (see
-    :func:`~tro_utils.models.vocabulary.expand_iri`) against the core
-    prefixes, so no other entry may change what a key can expand to.  Each
-    entry is checked by what it expands to under the whole context, not by
-    how it is spelled:
-
-    * none may define a keyword, such as ``@vocab``, but ``@base``, which
-      only resolves relative ``@id`` values, and which the TRACE
-      Specification's own example gives;
-    * none may redefine a term of the ``rdf``, ``rdfs``, ``schema`` or
-      ``trov`` vocabularies, such as ``trov:hasCapability`` or
-      ``rdf:type``, however the term is written;
-    * none may stand for a keyword (``"kind": "@type"``), for a namespace
-      or term of those vocabularies (``"tv": "trov:"``, ``"r":
-      "http://www.w3.org/1999/02/22-rdf-syntax-ns#"``), or for part of one
-      (``"w3": "http://www.w3.org/"``, under which
-      ``w3:1999/02/22-rdf-syntax-ns#type`` is ``rdf:type``);
-    * a term definition given as a node may give only ``@id`` and an
-      ``@type`` that is not a keyword other than ``@id``: ``@reverse``,
-      ``@container`` or ``"@type": "@json"`` change what the values mean.
+    This is tro-checks' rule (``context-prefixes-and-base-only``,
+    ``prefix-namespaces-terminated``): every entry but ``@base``, a string,
+    maps a prefix to a namespace, an absolute IRI ending in ``#`` or ``/``.
+    The ``rdf``, ``rdfs``, ``schema`` and ``trov`` prefixes keep their
+    namespaces -- ``trov`` in particular has to stay the namespace of the
+    version in ``trov:vocabularyVersion`` -- and no other prefix may stand
+    for one of those namespaces or part of one (``"tv": "trov:"``, ``"w3":
+    "http://www.w3.org/"``), as tro-utils recognises their terms only under
+    their own prefixes or in full.
 
     Raises:
         ValueError: Naming the entry and why it is refused.
     """
-    context = {**_JSONLD_CONTEXT, **extra_context}
-    for term, definition in extra_context.items():
-        if term == "@base" and isinstance(definition, str):
+    for prefix, namespace in extra_context.items():
+        if prefix == "@base" and isinstance(namespace, str):
             continue
-        if term.startswith("@"):
-            raise ValueError(f"The extra context cannot define the keyword {term!r}")
-        if term in _JSONLD_CONTEXT:
-            if definition != _JSONLD_CONTEXT[term]:
+        if prefix in _JSONLD_CONTEXT:
+            if namespace != _JSONLD_CONTEXT[prefix]:
                 raise ValueError(
-                    f"The {term!r} prefix is reserved for "
-                    f"{_JSONLD_CONTEXT[term]!r} and cannot be mapped to "
-                    f"{definition!r}"
+                    f"The {prefix!r} prefix is reserved for "
+                    f"{_JSONLD_CONTEXT[prefix]!r} and cannot be mapped to "
+                    f"{namespace!r}"
                 )
             continue
-        # What the term would mean were it not defined here.
-        without = {k: v for k, v in context.items() if k != term}
-        if is_reserved_iri(expand_iri(term, without)):
+        if not (
+            _PREFIX_RE.match(prefix)
+            and isinstance(namespace, str)
+            and iri_prefix(namespace) is not None
+            and namespace.endswith(("#", "/"))
+        ):
             raise ValueError(
-                f"The extra context cannot redefine {term!r}: terms of the "
-                f"rdf, rdfs, schema and trov vocabularies keep their meaning"
+                f"The extra context maps prefixes to namespaces, absolute IRIs "
+                f"ending in '#' or '/', such as "
+                f"'mytrs=https://example.org/mytrs#'; got {prefix!r}: "
+                f"{namespace!r}"
             )
-        target = definition
-        if isinstance(definition, dict):
-            extra_keys = sorted(set(definition) - {"@id", "@type"})
-            datatype = definition.get("@type")
-            if extra_keys or (
-                datatype is not None
-                and (
-                    not isinstance(datatype, str)
-                    or (datatype.startswith("@") and datatype != "@id")
-                )
-            ):
-                raise ValueError(
-                    f"{term!r} cannot be defined as {definition!r}: a term "
-                    f"definition may give only @id and an @type that is a "
-                    f"datatype or @id"
-                )
-            target = definition.get("@id")
-            if target is None:
-                continue
-        if not isinstance(target, str):
-            raise ValueError(f"{term!r} cannot be mapped to {target!r}")
-        expanded = expand_iri(target, without)
-        if expanded.startswith("@"):
-            raise ValueError(
-                f"{term!r} cannot be mapped to {target!r}: keywords are "
-                f"written as themselves, as tro-utils checks keys as written"
-            )
+        expanded = expand_iri(namespace)
         if is_reserved_iri(expanded) or encloses_reserved(expanded):
             raise ValueError(
-                f"{term!r} cannot be mapped to {target!r}: terms of the "
+                f"{prefix!r} cannot be mapped to {namespace!r}: terms of the "
                 f"rdf, rdfs, schema and trov vocabularies are written under "
                 f"those prefixes or in full"
             )
