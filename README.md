@@ -196,9 +196,13 @@ allow:
   before 0.5.0, which TROV never defined and tro-checks reports
   (`trov-terms-known`): rename `trov:name`, `trov:description`,
   `trov:owner`, `trov:contact` and `trov:url` to `schema:name`,
-  `schema:description`, `schema:owner`, `schema:email` and `schema:url`. A
-  profile with no `@id` no longer falls back to its `trov:url`. Reports on
-  declarations written with those names still show them.
+  `schema:description`, `schema:owner`, `schema:email` and `schema:url`.
+  Reports on declarations written with those names still show them. A
+  profile's `@type`, which was dropped without a word, must now be
+  `trov:TrustedResearchSystem`, `schema:Organization` or both, which is what
+  is written; any other is refused, and a declaration whose TRS has another
+  loads but cannot be saved, where it lost the other type before. A custom term's `@type` must be a name
+  or a list of names. Every problem with the TRS is reported at once.
 - **A capability or performance attribute of a type of the TRS's own needs
   that type declared under the TRS's `trov:customTerm`**, as the TRACE
   Specification requires: `{"@id": "mytrs:CanProvideAuditLogging",
@@ -280,10 +284,14 @@ allow:
   declaration giving one that way is treated as breaking the rules. A
   disclaimer, limitation, procedure or command that is `null` is dropped,
   as JSON-LD ignores a property whose value is `null`.
-- **`--extra-context` cannot bind another prefix or term to TROV**, such as
-  `"tv": "https://w3id.org/trace/trov/0.2#"`. tro-utils recognises TROV terms
-  only under `trov` or written in full, so `tv:limitation` would skip every
-  check.
+- **`--extra-context` cannot bind another prefix or term to the `rdf`,
+  `rdfs`, `schema` or `trov` vocabularies, nor to a JSON-LD keyword, nor
+  define a keyword such as `@vocab`**: `"tv":
+  "https://w3id.org/trace/trov/0.2#"`, `"r":
+  "http://www.w3.org/1999/02/22-rdf-syntax-ns#"` and `"kind": "@type"` are
+  all refused. tro-utils checks keys as they are written, so `tv:limitation`
+  would skip every check, and `r:type` or `kind` would give a node a second
+  type unseen.
 - **Every command reports a profile or declaration it cannot use as an
   error message** rather than a traceback, and exits with status 1: a TRS
   profile that doesn't conform, a declaration this release can't read (a
@@ -328,7 +336,8 @@ allow:
     `TRSCapability.extra_fields_problem()` reports the keys it cannot carry.
   - `TrustedResearchSystem.extra_fields_problem()` does the same for the
     TRS, and `refused_extra_keys` in `tro_utils.models.trs` is the rule all
-    four share. An `OperatingProcedure` or `CustomTerm` reports such keys
+    four share. `TrustedResearchSystem.type_as_written` holds a loaded
+    declaration's TRS `@type`, which `trs_type_problem` checks. An `OperatingProcedure` or `CustomTerm` reports such keys
     through `problems()`.
 
 ## Upgrading to 0.7.0

@@ -90,7 +90,7 @@ class TestProfileResolution:
         what to write instead, rather than demoted to the unidentified
         placeholder.
         """
-        with pytest.raises(ValueError, match="Rename trov:url -> schema:url"):
+        with pytest.raises(ValueError, match="rename trov:url -> schema:url"):
             TrustedResearchSystem.from_profile({"trov:url": "http://localhost/"})
 
     def test_profile_id_wins_over_url(self):

@@ -84,7 +84,10 @@ properties described here. That includes `trov:name`, `trov:description`,
 0.5.0 used: write `schema:name`, `schema:description`, `schema:owner`,
 `schema:email` and `schema:url`. The same rule covers the other keys of an
 operating procedure and of a `trov:customTerm` entry, which may also give an
-`@type`, such as `rdfs:Class`, as long as it is not a TROV class.
+`@type`, such as `rdfs:Class`: a name or a list of names, none of them a TROV
+class. The profile's own `@type` may be left out, as it usually is, or be
+`trov:TrustedResearchSystem`, `schema:Organization` or both, which is what is
+written; any other is refused. Every problem is reported at once.
 
 A profile may also declare the operating procedures the TRS follows, which a
 performance can then name with `performance add --procedure`:
@@ -139,6 +142,10 @@ its `rdfs:subClassOf` one reference to one of those two classes; no two entries
 may share an `@id`. A type is matched against the entries as written, so
 `mytrs:CanProvideAuditLogging` does not declare the same type written in full.
 Map the prefix with the global `--extra-context mytrs=https://example.org/mytrs#`.
+The extra context may add prefixes and terms of your own, but not bind one to
+the `rdf`, `rdfs`, `schema` or `trov` vocabularies or to a JSON-LD keyword, nor
+define a keyword such as `@vocab`: tro-utils checks keys as they are written,
+so an alias such as `"kind": "@type"` would pass unchecked.
 Every capability needs its own `@id`, a custom-typed one included: named by its
 type, it would be the same node as the type's entry here.
 A profile with an undeclared custom capability type is refused when it loads,

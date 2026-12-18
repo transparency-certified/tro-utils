@@ -151,6 +151,10 @@ class TestOtherNodesExtraKeys:
         ("custom term", "rdf:type", {"@id": "rdfs:Class"}),
         ("custom term", "@context", {"trov": "https://elsewhere.example/#"}),
         ("custom term", "@type", "trov:TRSCapability"),
+        ("custom term", "@type", {"@id": "trov:TRSCapability"}),
+        ("custom term", "@type", ["rdfs:Class", {"@id": "ex:C"}]),
+        ("custom term", "@type", []),
+        ("custom term", "@type", 5),
         ("custom term", "trov:limitation", ["none"]),
         ("TRS", "rdf:type", {"@id": "trov:TimeStampingAuthority"}),
         ("TRS", "@reverse", {"ex:knows": {"@id": "ex:x"}}),
@@ -208,6 +212,7 @@ class TestOtherNodesExtraKeys:
             ("procedure", "ex:version", "2"),
             ("custom term", "rdfs:label", "Audit logging"),
             ("custom term", "@type", "rdfs:Class"),
+            ("custom term", "@type", ["rdfs:Class", "owl:Class"]),
             ("TRS", "schema:url", "https://trs.example.org/"),
             ("TRS", "rdfs:comment", "A TRS"),
         ],
@@ -219,7 +224,7 @@ class TestOtherNodesExtraKeys:
     def test_legacy_keys_get_their_schema_names(self):
         with pytest.raises(
             ValueError,
-            match="Rename trov:owner -> schema:owner, trov:contact -> schema:email",
+            match="rename trov:owner -> schema:owner, trov:contact -> schema:email",
         ):
             TrustedResearchSystem.from_profile(
                 {"trov:owner": "Someone", "trov:contact": "a@example.org"}
@@ -236,6 +241,121 @@ class TestOtherNodesExtraKeys:
             )
         assert "given more than once" in str(excinfo.value)
         assert "cannot carry" not in str(excinfo.value)
+
+
+class TestTRSExtraKeyReports:
+    """What a TRS's other keys are reported as, and when."""
+
+    @pytest.mark.parametrize(
+        "type_",
+        [
+            "trov:TrustedResearchSystem",
+            ["trov:TrustedResearchSystem", "schema:Organization"],
+            "https://w3id.org/trace/trov/0.2#TrustedResearchSystem",
+            "https://schema.org/Organization",
+        ],
+    )
+    def test_profile_may_repeat_the_written_type(self, type_):
+        trs = TrustedResearchSystem.from_profile({"@type": type_})
+        assert trs.to_jsonld()["@type"] == [
+            "trov:TrustedResearchSystem",
+            "schema:Organization",
+        ]
+
+    @pytest.mark.parametrize(
+        "type_",
+        [
+            "trov:TimeStampingAuthority",
+            ["trov:TrustedResearchSystem", "ex:Lab"],
+            {"@id": "trov:TrustedResearchSystem"},
+            [],
+        ],
+    )
+    def test_profile_with_another_type_is_refused(self, type_):
+        """Dropped without a word before, where rdf:type is refused."""
+        with pytest.raises(ValueError, match="@type must be one or both of"):
+            TrustedResearchSystem.from_profile({"@type": type_})
+
+    def test_loaded_declaration_with_another_type_is_not_saved(self, tmp_path):
+        """Written back as TRS_TYPES, the other type would be lost."""
+        import json
+
+        from tro_utils.models import TransparentResearchObject
+
+        path = tmp_path / "tro.jsonld"
+        TransparentResearchObject(
+            trs=TrustedResearchSystem(trs_id="https://trs.example.org/")
+        ).save(path)
+        data = json.loads(path.read_text())
+        data["@graph"][0]["trov:wasAssembledBy"]["@type"] = [
+            "trov:TrustedResearchSystem",
+            "schema:Organization",
+            "ex:Lab",
+        ]
+        path.write_text(json.dumps(data))
+
+        tro = TransparentResearchObject.load(path)
+
+        with pytest.raises(ValueError, match="TRS @type must be one or both of"):
+            tro.save(path)
+
+    def test_loaded_declaration_with_the_written_type_is_saved(self, tmp_path):
+        from tro_utils.models import TransparentResearchObject
+
+        path = tmp_path / "tro.jsonld"
+        TransparentResearchObject(
+            trs=TrustedResearchSystem(trs_id="https://trs.example.org/")
+        ).save(path)
+        TransparentResearchObject.load(path).save(path)
+
+    @pytest.mark.parametrize(
+        "key", ["trov:publicKey", "https://w3id.org/trace/trov/0.2#publicKey"]
+    )
+    def test_null_trov_property_is_not_an_undefined_term(self, key):
+        """to_jsonld() drops it, and it is the TRS's own property."""
+        trs = TrustedResearchSystem.from_profile({"@id": "https://trs.example.org/"})
+        trs.extra_fields[key] = None
+        assert trs.extra_fields_problem() is None
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "https://w3id.org/trace/trov/0.2#url",
+            "https://w3id.org/trace/trov/0.1#url",
+        ],
+    )
+    def test_legacy_key_in_full_gets_its_hint(self, key):
+        with pytest.raises(ValueError, match=f"rename {key} -> schema:url"):
+            TrustedResearchSystem.from_profile({key: "https://trs.example.org/"})
+
+    def test_profile_reports_every_problem_at_once(self):
+        with pytest.raises(ValueError) as excinfo:
+            TrustedResearchSystem.from_profile(
+                {
+                    "@type": "ex:Lab",
+                    "trov:disclaimer": "",
+                    "rdf:type": {"@id": "ex:Lab"},
+                }
+            )
+        message = str(excinfo.value)
+        assert "@type must be" in message
+        assert "trov:disclaimer must be" in message
+        assert "cannot carry: ['rdf:type']" in message
+
+    def test_save_reports_every_problem_at_once(self, tmp_path):
+        from tro_utils.models import TransparentResearchObject
+
+        tro = TransparentResearchObject(
+            trs=TrustedResearchSystem(trs_id="https://trs.example.org/")
+        )
+        tro.trs.disclaimer = ""
+        tro.trs.extra_fields["rdf:type"] = {"@id": "ex:Lab"}
+
+        with pytest.raises(ValueError) as excinfo:
+            tro.save(tmp_path / "tro.jsonld")
+
+        assert "trov:disclaimer must be" in str(excinfo.value)
+        assert "cannot carry: ['rdf:type']" in str(excinfo.value)
 
 
 class TestTrustedResearchSystem:

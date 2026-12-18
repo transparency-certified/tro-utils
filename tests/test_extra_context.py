@@ -120,13 +120,60 @@ class TestExtraContext:
     def test_no_other_term_stands_for_trov(self, tmp_path, term, iri):
         """tro-utils recognises TROV terms only under trov or in full, so
         tv:limitation would pass every check unread."""
-        with pytest.raises(ValueError, match="TROV terms are written under"):
+        with pytest.raises(
+            ValueError,
+            match="rdf, rdfs, schema and trov vocabularies are written under",
+        ):
             TRO(filepath=str(tmp_path / "tro.jsonld"), extra_context={term: iri})
+
+    @pytest.mark.parametrize(
+        "term, iri",
+        [
+            ("r", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"),
+            ("isA", "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"),
+            ("label", "http://www.w3.org/2000/01/rdf-schema#label"),
+            ("s", "https://schema.org/"),
+            ("s", "http://schema.org/"),
+            ("owns", {"@reverse": "trov:hasCapability"}),
+        ],
+    )
+    def test_no_other_term_stands_for_a_reserved_vocabulary(self, tmp_path, term, iri):
+        """With "r" for rdf, r:type would give a node a second type unseen,
+        as tro-utils checks keys as written."""
+        with pytest.raises(
+            ValueError,
+            match="rdf, rdfs, schema and trov vocabularies are written under",
+        ):
+            TRO(filepath=str(tmp_path / "tro.jsonld"), extra_context={term: iri})
+
+    @pytest.mark.parametrize("iri", ["@type", "@reverse", {"@id": "@type"}])
+    def test_no_term_stands_for_a_keyword(self, tmp_path, iri):
+        """With "kind" for @type, "kind" would give a node a second type."""
+        with pytest.raises(ValueError, match="keywords are written as themselves"):
+            TRO(filepath=str(tmp_path / "tro.jsonld"), extra_context={"kind": iri})
+
+    @pytest.mark.parametrize("keyword", ["@vocab", "@base", "@language"])
+    def test_no_keyword_is_defined(self, tmp_path, keyword):
+        """@vocab would give unprefixed keys a meaning no check reads."""
+        with pytest.raises(ValueError, match="cannot define the keyword"):
+            TRO(
+                filepath=str(tmp_path / "tro.jsonld"),
+                extra_context={keyword: "https://example.org/"},
+            )
+
+    def test_vendor_prefixes_are_accepted(self, tmp_path):
+        TRO(
+            filepath=str(tmp_path / "tro.jsonld"),
+            extra_context={"mytrs": "https://example.org/mytrs#"},
+        ).save()
 
     def test_save_refuses_term_standing_for_trov(self, tmp_path):
         tro = TransparentResearchObject()
         tro.extra_context = {"tv": "https://w3id.org/trace/trov/0.2#"}
-        with pytest.raises(ValueError, match="TROV terms are written under"):
+        with pytest.raises(
+            ValueError,
+            match="rdf, rdfs, schema and trov vocabularies are written under",
+        ):
             tro.save(str(tmp_path / "tro.jsonld"))
 
     def test_save_refuses_rebound_reserved_prefix(self, tmp_path):
@@ -186,5 +233,7 @@ class TestExtraContext:
         )
 
         assert result.exit_code == 2
-        assert "TROV terms are written under" in result.output
+        assert (
+            "rdf, rdfs, schema and trov vocabularies are written under" in result.output
+        )
         assert not tro_file.exists()

@@ -42,7 +42,7 @@ def as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else [value]
 
 
-def _trov_name(value: Any) -> str | None:
+def trov_name(value: Any) -> str | None:
     """Return the local name of *value* if it names a TROV term, under the
     ``trov`` prefix or in full under any version's namespace."""
     if not isinstance(value, str):
@@ -66,14 +66,14 @@ def trov_keys(node: dict[str, Any], term: str) -> list[str]:
     :func:`null_trov_keys`).
     """
     name = term[len("trov:") :]
-    return [key for key in node if _trov_name(key) == name and node[key] is not None]
+    return [key for key in node if trov_name(key) == name and node[key] is not None]
 
 
 def null_trov_keys(node: dict[str, Any], term: str) -> list[str]:
     """Return the keys of *node* naming *term*, under any spelling, whose
     value is ``null``; a reader drops them, as JSON-LD ignores them."""
     name = term[len("trov:") :]
-    return [key for key in node if _trov_name(key) == name and node[key] is None]
+    return [key for key in node if trov_name(key) == name and node[key] is None]
 
 
 def read_trov_key(node: dict[str, Any], term: str) -> tuple[str | None, Any]:

@@ -35,6 +35,7 @@ from .trs import (
     duplicate_custom_term_id,
     duplicate_procedure_id,
     iri_prefix,
+    trs_type_problem,
     validate_capability_id,
     validate_trs_id,
 )
@@ -68,6 +69,11 @@ _JSONLD_CONTEXT = {
 }
 
 
+# What the reserved prefixes stand for, and schema.org under http, which
+# names the same terms.
+_RESERVED_NAMESPACES = (*_JSONLD_CONTEXT.values(), "http://schema.org/")
+
+
 def validate_extra_context(extra_context: dict[str, Any]) -> None:
     """Check that *extra_context* does not rebind a prefix tro-utils defines.
 
@@ -75,16 +81,23 @@ def validate_extra_context(extra_context: dict[str, Any]) -> None:
     version in ``trov:vocabularyVersion``, or the declaration disagrees with
     itself and can no longer be read.
 
-    Nor may another term or prefix stand for TROV -- ``"tv":
-    "https://w3id.org/trace/trov/0.2#"``, or an alias for one TROV term.
-    tro-utils recognises TROV terms only under ``trov`` or written in full,
-    so ``tv:limitation`` would pass every check unread.
+    Nor may another term or prefix stand for a namespace or term of the
+    ``rdf``, ``rdfs``, ``schema`` or ``trov`` vocabularies -- ``"tv":
+    "https://w3id.org/trace/trov/0.2#"``, ``"r":
+    "http://www.w3.org/1999/02/22-rdf-syntax-ns#"`` -- or for a JSON-LD
+    keyword, as ``"kind": "@type"`` does; nor may it define a keyword such
+    as ``@vocab``.  tro-utils checks keys as they are written, so
+    ``tv:limitation``, ``r:type`` or ``kind`` would pass every check unread
+    -- the last two giving a node a second type.
 
     Raises:
-        ValueError: If *extra_context* maps a reserved prefix elsewhere, or
-            another term to a TROV namespace or term.
+        ValueError: If *extra_context* maps a reserved prefix elsewhere,
+            defines a keyword, or maps another term to a keyword or to a
+            namespace or term of a reserved vocabulary.
     """
     for prefix, uri in extra_context.items():
+        if prefix.startswith("@"):
+            raise ValueError(f"The extra context cannot define the keyword {prefix!r}")
         if prefix in _JSONLD_CONTEXT:
             if uri != _JSONLD_CONTEXT[prefix]:
                 raise ValueError(
@@ -92,12 +105,24 @@ def validate_extra_context(extra_context: dict[str, Any]) -> None:
                     f"{_JSONLD_CONTEXT[prefix]!r} and cannot be mapped to {uri!r}"
                 )
             continue
-        # A term definition may be an IRI or a node giving it as @id.
-        target = uri.get("@id") if isinstance(uri, dict) else uri
-        if is_trov_term(target):
+        # A term definition may be an IRI, or a node giving it as @id or
+        # @reverse.
+        if isinstance(uri, dict):
+            target = uri.get("@id", uri.get("@reverse"))
+        else:
+            target = uri
+        if not isinstance(target, str):
+            continue
+        if target.startswith("@"):
             raise ValueError(
-                f"{prefix!r} cannot be mapped to {target!r}: TROV terms are "
-                f"written under the 'trov' prefix or in full"
+                f"{prefix!r} cannot be mapped to {target!r}: keywords are "
+                f"written as themselves, as tro-utils checks keys as written"
+            )
+        if is_trov_term(target) or target.startswith(_RESERVED_NAMESPACES):
+            raise ValueError(
+                f"{prefix!r} cannot be mapped to {target!r}: terms of the "
+                f"rdf, rdfs, schema and trov vocabularies are written under "
+                f"those prefixes or in full"
             )
 
 
@@ -817,9 +842,18 @@ class TransparentResearchObject(TROVModel):
             ValueError: Naming every problem; see
                 :func:`~tro_utils.models.trs.trov_fields_problem`.
         """
-        problem = self.trs.trov_fields_problem() or self.trs.extra_fields_problem()
-        if problem is not None:
-            raise ValueError(f"TRS {problem}")
+        # Every problem at once, so that each run does not report only one.
+        problems = [
+            problem
+            for problem in (
+                trs_type_problem(self.trs.type_as_written),
+                self.trs.trov_fields_problem(),
+                self.trs.extra_fields_problem(),
+            )
+            if problem is not None
+        ]
+        if problems:
+            raise ValueError(f"TRS {'; '.join(problems)}")
 
     def _validate_procedures(self) -> None:
         """Check the TRS's operating procedures, and each performance's
