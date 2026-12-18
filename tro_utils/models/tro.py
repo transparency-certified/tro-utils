@@ -80,7 +80,9 @@ def validate_extra_context(extra_context: dict[str, Any]) -> None:
     entry is checked by what it expands to under the whole context, not by
     how it is spelled:
 
-    * none may define a keyword, such as ``@vocab``;
+    * none may define a keyword, such as ``@vocab``, but ``@base``, which
+      only resolves relative ``@id`` values, and which the TRACE
+      Specification's own example gives;
     * none may redefine a term of the ``rdf``, ``rdfs``, ``schema`` or
       ``trov`` vocabularies, such as ``trov:hasCapability`` or
       ``rdf:type``, however the term is written;
@@ -98,6 +100,8 @@ def validate_extra_context(extra_context: dict[str, Any]) -> None:
     """
     context = {**_JSONLD_CONTEXT, **extra_context}
     for term, definition in extra_context.items():
+        if term == "@base" and isinstance(definition, str):
+            continue
         if term.startswith("@"):
             raise ValueError(f"The extra context cannot define the keyword {term!r}")
         if term in _JSONLD_CONTEXT:

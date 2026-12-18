@@ -211,13 +211,34 @@ class TestExtraContext:
         with pytest.raises(ValueError, match="keywords are written as themselves"):
             TRO(filepath=str(tmp_path / "tro.jsonld"), extra_context={"kind": iri})
 
-    @pytest.mark.parametrize("keyword", ["@vocab", "@base", "@language"])
+    @pytest.mark.parametrize("keyword", ["@vocab", "@language"])
     def test_no_keyword_is_defined(self, tmp_path, keyword):
         """@vocab would give unprefixed keys a meaning no check reads."""
         with pytest.raises(ValueError, match="cannot define the keyword"):
             TRO(
                 filepath=str(tmp_path / "tro.jsonld"),
                 extra_context={keyword: "https://example.org/"},
+            )
+
+    def test_declaration_with_a_base_is_saved_with_it(self, tmp_path):
+        """As in the TRACE Specification's complete example: @base only
+        resolves relative @id values, and tro-checks allows it."""
+        base = "https://trs.wholetale.org/tro/3f2a9c/"
+        path = tmp_path / "tro.jsonld"
+        TransparentResearchObject().save(path)
+        data = json.loads(path.read_text())
+        data["@context"]["@base"] = base
+        path.write_text(json.dumps(data))
+
+        TransparentResearchObject.load(path).save(path)
+
+        assert json.loads(path.read_text())["@context"]["@base"] == base
+
+    def test_base_is_a_url(self, tmp_path):
+        with pytest.raises(ValueError, match="cannot define the keyword '@base'"):
+            TRO(
+                filepath=str(tmp_path / "tro.jsonld"),
+                extra_context={"@base": {"@id": "https://example.org/"}},
             )
 
     def test_vendor_prefixes_are_accepted(self, tmp_path):
