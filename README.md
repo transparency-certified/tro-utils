@@ -86,7 +86,7 @@ $ cd /tmp
 $ cat trs.jsonld
   {
     "@id": "http://127.0.0.1/",
-    "rdfs:comment": "TRS that can monitor netowork accesses or provide Internet isolation",
+    "rdfs:comment": "TRS that can monitor network accesses or provide Internet isolation",
     "trov:hasCapability": [
       {
         "@id": "http://127.0.0.1/capability/internet-access-recording",
@@ -292,26 +292,21 @@ allow:
   declaration giving one that way is treated as breaking the rules. A
   disclaimer, limitation, procedure or command that is `null` is dropped,
   as JSON-LD ignores a property whose value is `null`.
-- **`--extra-context` may only add prefixes and terms of its own.** Each
-  entry is checked by what it expands to, however it is written. None may
-  define a keyword such as `@vocab`; redefine a term of the `rdf`, `rdfs`,
-  `schema` or `trov` vocabularies (`{"trov:hasCapability": {"@type":
-  "@json"}}`); or stand for a keyword (`"kind": "@type"`), for a namespace
-  or term of those vocabularies (`"tv": "trov:"`, `"kind": "rdf:type"`), or
-  for part of one (`"w3": "http://www.w3.org/"`, under which
-  `w3:1999/02/22-rdf-syntax-ns#type` is `rdf:type`). A term definition
-  given as a node may give only `@id` and an `@type` that is a datatype or
-  `@id`. Any of these would let a key mean what its spelling hides: give a
-  node a second type, or skip a check.
+- **`--extra-context` may only add prefixes of its own**, as tro-checks
+  requires: each maps a prefix to a namespace, an absolute IRI ending in `#`
+  or `/`, such as `mytrs=https://example.org/mytrs#`. `rdf`, `rdfs`, `trov`
+  and `schema` keep their namespaces (rebinding `trov` made a declaration that
+  disagreed with its own version and could not be read back), and no other
+  prefix may stand for one of those namespaces or part of one (`tv=trov:`,
+  `w3=http://www.w3.org/`). A prefix without a trailing `#` or `/`, which
+  tro-checks refuses at Tier 3, is refused too. A declaration may still give
+  `@base`.
 - **Every command reports a profile or declaration it cannot use as an
   error message** rather than a traceback, and exits with status 1: a TRS
   profile that doesn't conform, a declaration this release can't read (a
   TROV 0.1 one, say), or one that loads but breaks a rule when saved. So
   does `performance add` for a missing capability or an unknown procedure.
   Nothing is written.
-- **`--extra-context` cannot rebind `rdf`, `rdfs`, `trov` or `schema`.**
-  Rebinding `trov` made a declaration that disagreed with its own version and
-  could not be read back.
 - **Python API:**
   - `TransparentResearchObject` loses its `vocabulary_version` field: a
     declaration is always written in TROV 0.2. Code that passes the fields
