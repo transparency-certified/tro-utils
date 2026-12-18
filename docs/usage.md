@@ -173,8 +173,8 @@ limitation, even when there is only one. TROV defines both, but the TRACE
 Specification does not describe them yet (see
 [trace-specification#55](https://github.com/transparency-certified/trace-specification/issues/55)),
 so tro-utils follows tro-checks, which refuses a bare string for
-`trov:limitation` and a language-tagged `{"@value": ..., "@language": ...}` in
-either. A profile breaking this is refused when it loads, and a declaration
+`trov:limitation`, a limitation given twice, and a language-tagged
+`{"@value": ..., "@language": ...}` in either. A profile breaking this is refused when it loads, and a declaration
 that does loads but cannot be saved.
 
 A bare relative reference such as `"trs"` does not qualify — it resolves

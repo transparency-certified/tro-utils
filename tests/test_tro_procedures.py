@@ -199,6 +199,8 @@ class TestDisclaimerAndLimitation:
             ("trov:limitation", "No GPU", "trov:limitation must be an array"),
             ("trov:limitation", ["ok", 3], "array of strings"),
             ("trov:limitation", [["nested"]], "array of strings"),
+            # tro-checks: array-value-not-repeated.
+            ("trov:limitation", ["No GPU", "No GPU"], "repeats a limitation"),
         ],
     )
     def test_profile_refused(self, key, value, message):
@@ -221,6 +223,15 @@ class TestDisclaimerAndLimitation:
 
         assert tro.to_jsonld()["@graph"][0]["trov:wasAssembledBy"][key] == value
         with pytest.raises(ValueError, match=f"TRS {key} must be"):
+            tro.save(tmp_path / "tro.jsonld")
+
+    def test_repeated_limitation_loads_but_is_not_saved(self, tmp_path):
+        data = _make_tro().to_jsonld()
+        data["@graph"][0]["trov:wasAssembledBy"]["trov:limitation"] = ["x", "x"]
+
+        tro = TransparentResearchObject.from_jsonld(data)
+
+        with pytest.raises(ValueError, match="TRS trov:limitation repeats"):
             tro.save(tmp_path / "tro.jsonld")
 
     def test_null_declaration_value_dropped(self, tmp_path):

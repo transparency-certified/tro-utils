@@ -194,8 +194,8 @@ be saved, so not extended or signed.
   declares procedures under `trov:hasOperatingProcedure`, and
   `performance add -p` / `--command` records the one a performance followed
   and the command that started it. `trov:disclaimer` is one string and
-  `trov:limitation` an array of strings, even when there is one, as
-  tro-checks requires. The report shows all of these.
+  `trov:limitation` an array of distinct strings, even when there is one,
+  as tro-checks requires. The report shows all of these.
 - **The TRS and the nodes it defines keep their other keys, within limits.**
   A capability used to lose every key but `@id` and `@type`; any other key of
   the TRS, a capability, procedure or custom term is now written as given.

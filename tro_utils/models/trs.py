@@ -381,8 +381,9 @@ def statement_problem(disclaimer: Any, limitation: Any) -> str | None:
     array of plain strings, one per limitation, even when there is one.
     The TRACE Specification does not describe them yet, so this follows
     tro-checks, which refuses a bare string for ``trov:limitation``
-    (``multivalued-property-in-array``) and a value object such as
-    ``{"@value": ..., "@language": "en"}`` in either.
+    (``multivalued-property-in-array``), a value object such as
+    ``{"@value": ..., "@language": "en"}`` in either, and a limitation given
+    twice (``array-value-not-repeated``): the array is a set in RDF.
 
     Args:
         disclaimer: The ``trov:disclaimer`` value as written, or ``None``.
@@ -402,6 +403,8 @@ def statement_problem(disclaimer: Any, limitation: Any) -> str | None:
             f"trov:limitation must be an array of strings, one per "
             f"limitation, even when there is one; got {limitation!r}"
         )
+    elif limitation is not None and len(set(limitation)) < len(limitation):
+        problems.append(f"trov:limitation repeats a limitation; got {limitation!r}")
     return "; ".join(problems) or None
 
 
