@@ -150,11 +150,21 @@ class TestOtherNodesExtraKeys:
         ("procedure", "trov:hasCapability", {"@id": "ex:cap"}),
         ("custom term", "rdf:type", {"@id": "rdfs:Class"}),
         ("custom term", "@context", {"trov": "https://elsewhere.example/#"}),
-        ("custom term", "@type", "trov:TRSCapability"),
-        ("custom term", "@type", {"@id": "trov:TRSCapability"}),
-        ("custom term", "@type", ["rdfs:Class", {"@id": "ex:C"}]),
-        ("custom term", "@type", []),
-        ("custom term", "@type", 5),
+        # Another spelling of rdfs:subClassOf: a second superclass.
+        (
+            "custom term",
+            "http://www.w3.org/2000/01/rdf-schema#subClassOf",
+            {"@id": "trov:TRPAttributeType"},
+        ),
+        ("procedure", "http://www.w3.org/2000/01/rdf-schema#label", "Other"),
+        ("TRS", "https://schema.org/name", "Other"),
+        ("TRS", "http://schema.org/description", "Other"),
+        # Within a nested node.
+        ("TRS", "schema:owner", {"@id": "arrangement/0", "trov:hasArtifact": []}),
+        ("TRS", "schema:owner", [{"@id": "ex:o", "rdf:type": {"@id": "ex:T"}}]),
+        ("TRS", "schema:owner", {"@id": "ex:o", "@type": "trov:ResearchArtifact"}),
+        ("TRS", "schema:owner", {"@id": "ex:o", "@reverse": {"ex:p": "x"}}),
+        ("procedure", "ex:note", {"ex:inner": {"trov:hasCapability": []}}),
         ("custom term", "trov:limitation", ["none"]),
         ("TRS", "rdf:type", {"@id": "trov:TimeStampingAuthority"}),
         ("TRS", "@reverse", {"ex:knows": {"@id": "ex:x"}}),
@@ -178,7 +188,26 @@ class TestOtherNodesExtraKeys:
     def test_profile_refuses_them(self, node, key, value):
         with pytest.raises(ValueError, match="cannot carry") as excinfo:
             TrustedResearchSystem.from_profile(self._profile(node, key, value))
-        assert repr(key) in str(excinfo.value)
+        assert key in str(excinfo.value)
+
+    @pytest.mark.parametrize(
+        "type_",
+        [
+            "trov:TRSCapability",
+            {"@id": "trov:TRSCapability"},
+            ["rdfs:Class", {"@id": "ex:C"}],
+            [],
+            5,
+            "",
+            "@json",
+            "https://w3id.org/trace/trov/0.2#TRSCapability",
+        ],
+    )
+    def test_custom_term_type_must_be_names(self, type_):
+        with pytest.raises(ValueError, match="@type must"):
+            TrustedResearchSystem.from_profile(
+                self._profile("custom term", "@type", type_)
+            )
 
     @pytest.mark.parametrize("node,key,value", REFUSED)
     def test_save_refuses_them_from_a_loaded_declaration(
@@ -253,6 +282,8 @@ class TestTRSExtraKeyReports:
             ["trov:TrustedResearchSystem", "schema:Organization"],
             "https://w3id.org/trace/trov/0.2#TrustedResearchSystem",
             "https://schema.org/Organization",
+            "http://schema.org/Organization",
+            [],
         ],
     )
     def test_profile_may_repeat_the_written_type(self, type_):
@@ -268,7 +299,6 @@ class TestTRSExtraKeyReports:
             "trov:TimeStampingAuthority",
             ["trov:TrustedResearchSystem", "ex:Lab"],
             {"@id": "trov:TrustedResearchSystem"},
-            [],
         ],
     )
     def test_profile_with_another_type_is_refused(self, type_):
@@ -341,6 +371,36 @@ class TestTRSExtraKeyReports:
         assert "@type must be" in message
         assert "trov:disclaimer must be" in message
         assert "cannot carry: ['rdf:type']" in message
+
+    def test_profile_reports_entry_problems_with_the_rest(self):
+        """A bad capability, procedure or custom term no longer stops the
+        TRS-level checks, and each reports all its problems."""
+        with pytest.raises(ValueError) as excinfo:
+            TrustedResearchSystem.from_profile(
+                {
+                    "@id": "https://trs.example.org/",
+                    "trov:hasCapability": [
+                        {"@type": "trov:CanFly", "rdf:type": {"@id": "ex:T"}}
+                    ],
+                    "trov:hasOperatingProcedure": [
+                        {"@id": "trov:run", "rdfs:label": ["a", "b"]}
+                    ],
+                    "trov:customTerm": [{"@id": "trov:X"}],
+                    "rdf:type": {"@id": "ex:Lab"},
+                }
+            )
+        message = str(excinfo.value)
+        for part in (
+            "'trov:CanFly' is not a capability type",
+            "needs an @id",
+            "Capability None has keys it cannot carry: ['rdf:type']",
+            "rdfs:label must be one string",
+            "operating procedure 'trov:run': ",
+            "custom term 'trov:X': @id must be",
+            "rdfs:subClassOf must be one reference",
+            "TRS profile has keys it cannot carry: ['rdf:type']",
+        ):
+            assert part in message, part
 
     def test_save_reports_every_problem_at_once(self, tmp_path):
         from tro_utils.models import TransparentResearchObject

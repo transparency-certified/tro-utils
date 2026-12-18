@@ -134,17 +134,76 @@ class TestExtraContext:
             ("label", "http://www.w3.org/2000/01/rdf-schema#label"),
             ("s", "https://schema.org/"),
             ("s", "http://schema.org/"),
-            ("owns", {"@reverse": "trov:hasCapability"}),
+            # Written as compact names, as the reserved prefixes allow.
+            ("kind", "rdf:type"),
+            ("r", "rdf:"),
+            ("s", "schema:"),
+            ("tv", "trov:"),
+            ("kind", {"@id": "rdf:type"}),
+            # Part of a reserved namespace: w3:1999/02/22-rdf-syntax-ns#type
+            # would be rdf:type.
+            ("w3", "http://www.w3.org/"),
+            ("w", "https://w3id.org/trace/"),
+            # Through another term of the extra context.
+            ("isA", "kind2"),
         ],
     )
     def test_no_other_term_stands_for_a_reserved_vocabulary(self, tmp_path, term, iri):
         """With "r" for rdf, r:type would give a node a second type unseen,
         as tro-utils checks keys as written."""
+        extra_context = {term: iri}
+        if iri == "kind2":
+            extra_context["kind2"] = "ex:kind"
+            extra_context["ex"] = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
         with pytest.raises(
             ValueError,
             match="rdf, rdfs, schema and trov vocabularies are written under",
         ):
-            TRO(filepath=str(tmp_path / "tro.jsonld"), extra_context={term: iri})
+            TRO(filepath=str(tmp_path / "tro.jsonld"), extra_context=extra_context)
+
+    @pytest.mark.parametrize(
+        "term",
+        [
+            "trov:hasCapability",
+            "rdf:type",
+            "https://w3id.org/trace/trov/0.2#hasCapability",
+            "http://schema.org/name",
+        ],
+    )
+    def test_no_reserved_term_is_redefined(self, tmp_path, term):
+        """{"trov:hasCapability": {"@type": "@json"}} would make every
+        capability an opaque value that tro-utils still signs as nodes."""
+        with pytest.raises(ValueError, match="cannot redefine"):
+            TRO(
+                filepath=str(tmp_path / "tro.jsonld"),
+                extra_context={term: {"@type": "xsd:string"}},
+            )
+
+    @pytest.mark.parametrize(
+        "definition",
+        [
+            {"@reverse": "ex:ownedBy"},
+            {"@id": "ex:p", "@container": "@list"},
+            {"@id": "ex:p", "@type": "@json"},
+            {"@id": "ex:p", "@context": {}},
+        ],
+    )
+    def test_term_definition_gives_only_id_and_datatype(self, tmp_path, definition):
+        with pytest.raises(ValueError, match="may give only @id and an @type"):
+            TRO(
+                filepath=str(tmp_path / "tro.jsonld"),
+                extra_context={"ex": "https://example.org/", "p": definition},
+            )
+
+    @pytest.mark.parametrize(
+        "extra_context",
+        [
+            {"ex": "https://example.org/", "ex:when": {"@type": "xsd:dateTime"}},
+            {"ex": "https://example.org/", "url": {"@id": "ex:url", "@type": "@id"}},
+        ],
+    )
+    def test_vendor_terms_and_datatypes_are_accepted(self, tmp_path, extra_context):
+        TRO(filepath=str(tmp_path / "tro.jsonld"), extra_context=extra_context).save()
 
     @pytest.mark.parametrize("iri", ["@type", "@reverse", {"@id": "@type"}])
     def test_no_term_stands_for_a_keyword(self, tmp_path, iri):

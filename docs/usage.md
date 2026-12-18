@@ -78,16 +78,21 @@ The TRS is a `schema:Organization`, so schema.org properties describe it.
 `schema:name` and `schema:description` map onto typed fields; every other key,
 schema.org or vendor-specific, is carried through to the declaration verbatim.
 The exceptions, refused when the profile loads, are a JSON-LD keyword such as
-`@context` or `@reverse`, `rdf:type`, and a TROV term other than the TRS
-properties described here. That includes `trov:name`, `trov:description`,
+`@context` or `@reverse`, `rdf:type`, a TROV term other than the TRS
+properties described here, and another spelling of `schema:name` or
+`schema:description`. Keys are checked by what they mean, not how they are
+spelled, and so are the keys of a node nested in a value, such as a
+`schema:owner` person: it may have an `@id` and an `@type`, but no other
+keyword, `rdf:type` or TROV term. That includes `trov:name`, `trov:description`,
 `trov:owner`, `trov:contact` and `trov:url`, which profiles written before
 0.5.0 used: write `schema:name`, `schema:description`, `schema:owner`,
 `schema:email` and `schema:url`. The same rule covers the other keys of an
 operating procedure and of a `trov:customTerm` entry, which may also give an
-`@type`, such as `rdfs:Class`: a name or a list of names, none of them a TROV
-class. The profile's own `@type` may be left out, as it usually is, or be
-`trov:TrustedResearchSystem`, `schema:Organization` or both, which is what is
-written; any other is refused. Every problem is reported at once.
+`@type`, such as `rdfs:Class`: a name or a list of names, none of them a
+keyword or a TROV class. The profile's own `@type` may be left out, as it
+usually is, or be `trov:TrustedResearchSystem`, `schema:Organization` or both,
+which is what is written; any other is refused. A profile's problems, those of
+its capabilities, procedures and custom terms included, are reported together.
 
 A profile may also declare the operating procedures the TRS follows, which a
 performance can then name with `performance add --procedure`:
@@ -142,10 +147,13 @@ its `rdfs:subClassOf` one reference to one of those two classes; no two entries
 may share an `@id`. A type is matched against the entries as written, so
 `mytrs:CanProvideAuditLogging` does not declare the same type written in full.
 Map the prefix with the global `--extra-context mytrs=https://example.org/mytrs#`.
-The extra context may add prefixes and terms of your own, but not bind one to
-the `rdf`, `rdfs`, `schema` or `trov` vocabularies or to a JSON-LD keyword, nor
-define a keyword such as `@vocab`: tro-utils checks keys as they are written,
-so an alias such as `"kind": "@type"` would pass unchecked.
+The extra context may add prefixes and terms of your own, and give a term's
+datatype. Each entry is checked by what it expands to: none may define a
+keyword such as `@vocab`, redefine a term of the `rdf`, `rdfs`, `schema` or
+`trov` vocabularies, or stand for a keyword, for a namespace or term of those
+vocabularies, or for part of one (`"w3": "http://www.w3.org/"`). A term
+defined as a node may give only `@id` and an `@type` that is a datatype or
+`@id`.
 Every capability needs its own `@id`, a custom-typed one included: named by its
 type, it would be the same node as the type's entry here.
 A profile with an undeclared custom capability type is refused when it loads,
