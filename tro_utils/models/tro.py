@@ -867,7 +867,7 @@ class TransparentResearchObject(TROVModel):
                 :func:`~tro_utils.models.trs.trov_fields_problem`.
         """
         # Every problem at once, so that each run does not report only one.
-        problems = self.trs.problems()
+        problems = self.trs.problems({**_JSONLD_CONTEXT, **self.extra_context})
         if problems:
             raise ValueError(f"TRS {'; '.join(problems)}")
 

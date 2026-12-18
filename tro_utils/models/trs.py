@@ -10,6 +10,7 @@ from ._base import TROVModel
 from .vocabulary import (
     RDF_TYPE,
     expand_iri,
+    is_reserved_iri,
     as_list,
     compact_trov,
     is_trov_term,
@@ -46,9 +47,11 @@ def refused_extra_keys(
     :func:`~tro_utils.models.vocabulary.expand_iri`), not how it is spelled,
     and so is every key of a node nested in one's value.  Refused are:
 
-    * a JSON-LD keyword, but a nested node's ``@id`` and ``@type``, which
-      must be names (see
-      :func:`~tro_utils.models.vocabulary.type_names_problem`);
+    * a JSON-LD keyword, but those of a value or list object, a nested
+      node's ``@id`` and, if it has none, its ``@type``, which must be names
+      (see :func:`~tro_utils.models.vocabulary.type_names_problem`);
+    * any key beside a nested node's ``@id``, which would say something
+      about the node it names;
     * ``rdf:type``, which would give the node a second type;
     * a TROV term, whose meaning tro-utils would not read from there;
     * on the node itself, another spelling of one of *typed*, the keys its
@@ -79,24 +82,64 @@ def _refused_key(iri: Any) -> bool:
     )
 
 
+# The keys a value object may have; it is a literal, so says nothing about
+# any node.
+_VALUE_OBJECT_KEYS = {"@value", "@language", "@direction", "@type"}
+
+
 def _refused_nested(value: Any):
     """Yield the path of each key :func:`refused_extra_keys` refuses in the
-    nodes within *value*."""
+    nodes within *value*.
+
+    A value object, such as ``{"@value": ..., "@language": "en"}``, may have
+    only the keys of one, and a list object only its ``@list`` or ``@set``,
+    whose items are checked in turn.  A node is checked as the node itself
+    is, but may also give an ``@id``, and an ``@type`` that is a name or a
+    list of names; which nodes it may describe so is left to
+    :meth:`TrustedResearchSystem.described_nodes_problem`.
+    """
     if isinstance(value, list):
         for item in value:
             yield from _refused_nested(item)
-    elif isinstance(value, dict):
+    elif not isinstance(value, dict):
+        return
+    elif "@value" in value:
+        for key, item in value.items():
+            if key not in _VALUE_OBJECT_KEYS or (
+                key == "@type" and not isinstance(item, str)
+            ):
+                yield key
+    elif "@list" in value or "@set" in value:
+        for key, item in value.items():
+            if key in ("@list", "@set"):
+                yield from (f"{key} > {path}" for path in _refused_nested(item))
+            else:
+                yield key
+    else:
         for key, item in value.items():
             if key == "@id":
                 continue
             if key == "@type":
                 if type_names_problem(item) is not None:
                     yield key
-                continue
-            if _refused_key(expand_iri(key)):
+            elif _refused_key(expand_iri(key)):
                 yield key
             else:
                 yield from (f"{key} > {path}" for path in _refused_nested(item))
+
+
+def _described_nodes(value: Any):
+    """Yield the path to, and the ``@id`` of, each node within *value* that
+    has an ``@id`` and says something about the node it names."""
+    if isinstance(value, list):
+        for item in value:
+            yield from _described_nodes(item)
+    elif isinstance(value, dict) and "@value" not in value:
+        if "@id" in value and len(value) > 1:
+            yield [], value["@id"]
+        for key, item in value.items():
+            for path, named in _described_nodes(item):
+                yield [key, *path], named
 
 
 def cannot_carry(refused: list[str], node: str, trov_term: str = "a TROV term") -> str:
@@ -1100,16 +1143,22 @@ class TrustedResearchSystem(TROVModel):
             raise ValueError("; ".join(problems))
         return trs
 
-    def problems(self) -> list[str]:
+    def problems(self, context: dict[str, Any] | None = None) -> list[str]:
         """Return what keeps the TRS's own keys from conforming: its
         ``@type`` (see :func:`trs_type_problem`), how it gives its TROV
         properties and its disclaimer and limitations (see
-        :meth:`trov_fields_problem`), and its other keys (see
-        :meth:`extra_fields_problem`).
+        :meth:`trov_fields_problem`), its other keys (see
+        :meth:`extra_fields_problem`), and the nodes any of the
+        declaration's other keys describe (see
+        :meth:`described_nodes_problem`).
 
         This is the check a profile gets when it loads and a TRS gets on
-        save; its capabilities, procedures and custom terms are checked
-        apart.
+        save; its capabilities, procedures and custom terms are otherwise
+        checked apart.
+
+        Args:
+            context: The context the declaration is read with, by default
+                :data:`~tro_utils.models.vocabulary.CORE_CONTEXT`.
         """
         return [
             problem
@@ -1117,9 +1166,55 @@ class TrustedResearchSystem(TROVModel):
                 trs_type_problem(self.type_as_written),
                 self.trov_fields_problem(),
                 self.extra_fields_problem(),
+                self.described_nodes_problem(context),
             )
             if problem is not None
         ]
+
+    def described_nodes_problem(
+        self, context: dict[str, Any] | None = None
+    ) -> str | None:
+        """Return which nodes within the other keys of the TRS, its
+        capabilities, procedures and custom terms describe one they may
+        not, or ``None``.
+
+        A node there with an ``@id`` and other keys says something about the
+        node it names.  That may be anyone's, such as an owner named by an
+        ORCID, but not one the declaration itself defines, which would be
+        given a second type or superclass unchecked, nor a term of the rdf,
+        rdfs, schema.org or TROV vocabularies.  Both are compared by what
+        they mean under *context*, not how they are spelled.
+
+        Args:
+            context: The context the declaration is read with, by default
+                :data:`~tro_utils.models.vocabulary.CORE_CONTEXT`.
+        """
+        nodes = [
+            ("TRS", self.trs_id, self.extra_fields),
+            *(
+                ("capability", c.capability_id, c.extra_fields)
+                for c in self.capabilities
+            ),
+            *(("procedure", p.procedure_id, p.extra_fields) for p in self.procedures),
+            *(("custom term", t.term_id, t.extra_fields) for t in self.custom_terms),
+        ]
+        own = {expand_iri(node_id, context) for _, node_id, _ in nodes}
+        found = []
+        for kind, node_id, extra in nodes:
+            for key, value in extra.items():
+                for path, named in _described_nodes(value):
+                    iri = expand_iri(named, context)
+                    if not isinstance(iri, str) or iri in own or is_reserved_iri(iri):
+                        found.append(f"{kind} {node_id!r}: {' > '.join([key, *path])}")
+        if not found:
+            return None
+        return (
+            f"has nodes describing what they may not: {found}; a node within "
+            f"a key may have an @id beside other keys, but not one of a node "
+            f"the declaration defines (the TRS, a capability, procedure or "
+            f"custom term) nor a term of rdf, rdfs, schema.org or TROV; refer "
+            f"to one with an @id alone"
+        )
 
     def trov_fields_problem(self) -> str | None:
         """Return everything wrong with this TRS's TROV properties, as a

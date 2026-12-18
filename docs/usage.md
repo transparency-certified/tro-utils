@@ -83,7 +83,12 @@ properties described here, and another spelling of `schema:name` or
 `schema:description`. Keys are checked by what they mean, not how they are
 spelled, and so are the keys of a node nested in a value, such as a
 `schema:owner` person: it may have an `@id` and an `@type`, but no other
-keyword, `rdf:type` or TROV term. That includes `trov:name`, `trov:description`,
+keyword, `rdf:type` or TROV term. A language-tagged or typed value
+(`{"@value": ..., "@language": "en"}`) and an `@list` or `@set` are fine. A
+nested node with an `@id` and other keys describes the node it names, so its
+`@id` may be anyone's, such as an owner's ORCID, but not one of the
+declaration's own nodes (the TRS, a capability, procedure or custom term) nor
+a term of rdf, rdfs, schema.org or TROV; refer to those by an `@id` alone. That includes `trov:name`, `trov:description`,
 `trov:owner`, `trov:contact` and `trov:url`, which profiles written before
 0.5.0 used: write `schema:name`, `schema:description`, `schema:owner`,
 `schema:email` and `schema:url`. The same rule covers the other keys of an

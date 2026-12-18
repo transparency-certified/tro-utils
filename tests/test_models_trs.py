@@ -165,6 +165,10 @@ class TestOtherNodesExtraKeys:
         ("TRS", "schema:owner", {"@id": "ex:o", "@type": "trov:ResearchArtifact"}),
         ("TRS", "schema:owner", {"@id": "ex:o", "@reverse": {"ex:p": "x"}}),
         ("procedure", "ex:note", {"ex:inner": {"trov:hasCapability": []}}),
+        ("procedure", "ex:steps", {"@list": [{"@id": "ex:o", "trov:hasArtifact": []}]}),
+        ("procedure", "ex:steps", {"@list": [], "ex:k": 1}),
+        ("custom term", "rdfs:label", {"@value": "x", "@reverse": {}}),
+        ("custom term", "rdfs:label", {"@value": "x", "@type": {"@id": "ex:D"}}),
         ("custom term", "trov:limitation", ["none"]),
         ("TRS", "rdf:type", {"@id": "trov:TimeStampingAuthority"}),
         ("TRS", "@reverse", {"ex:knows": {"@id": "ex:x"}}),
@@ -244,11 +248,79 @@ class TestOtherNodesExtraKeys:
             ("custom term", "@type", ["rdfs:Class", "owl:Class"]),
             ("TRS", "schema:url", "https://trs.example.org/"),
             ("TRS", "rdfs:comment", "A TRS"),
+            ("TRS", "schema:owner", {"@id": "https://orcid.org/0000-0002-1825-0097"}),
+            (
+                "TRS",
+                "schema:owner",
+                {
+                    "@id": "https://orcid.org/0000-0002-1825-0097",
+                    "@type": "schema:Person",
+                    "schema:name": "Jane",
+                },
+            ),
+            ("procedure", "ex:by", {"@id": "https://trs.example.org/"}),
+            (
+                "TRS",
+                "schema:owner",
+                {"@type": "schema:Person", "schema:name": "Jane", "schema:url": "x"},
+            ),
+            ("custom term", "rdfs:label", {"@value": "Audit", "@language": "en"}),
+            ("procedure", "ex:note", [{"@value": "Box", "@direction": "ltr"}]),
+            ("procedure", "ex:size", {"@value": "1", "@type": "xsd:integer"}),
+            ("procedure", "ex:steps", {"@list": [{"@value": "a"}, {"@id": "ex:b"}]}),
+            ("TRS", "ex:tags", {"@set": ["a", "b"]}),
         ],
     )
     def test_other_keys_are_allowed(self, node, key, value):
         trs = TrustedResearchSystem.from_profile(self._profile(node, key, value))
         assert trs.extra_fields_problem() is None
+
+    @pytest.mark.parametrize(
+        "node,key,value",
+        [
+            ("TRS", "schema:about", {"@id": TRS_ID, "@type": "ex:T"}),
+            (
+                "TRS",
+                "schema:about",
+                {"@id": "https://trs.example.org/run", "@type": "ex:T"},
+            ),
+            (
+                "procedure",
+                "ex:k",
+                {
+                    "ex:in": {
+                        "@id": "mytrs:CanAudit",
+                        "rdfs:subClassOf": {"@id": "ex:C"},
+                    }
+                },
+            ),
+            ("custom term", "ex:k", [{"@id": "trov:TRSCapability", "ex:p": 1}]),
+            ("TRS", "ex:k", {"@id": "rdf:type", "rdfs:subPropertyOf": {"@id": "ex:p"}}),
+            ("TRS", "ex:k", {"@id": "http://schema.org/Person", "ex:p": 1}),
+        ],
+    )
+    def test_nested_node_may_not_describe_own_nodes_or_vocabularies(
+        self, node, key, value
+    ):
+        with pytest.raises(ValueError, match="describing what they may not") as exc:
+            TrustedResearchSystem.from_profile(self._profile(node, key, value))
+        assert key in str(exc.value)
+
+    def test_own_node_is_recognised_under_the_extra_context_on_save(self, tmp_path):
+        from tro_utils.models import TransparentResearchObject
+
+        trs = TrustedResearchSystem.from_profile(
+            self._profile(
+                "procedure",
+                "ex:k",
+                {"@id": "https://trs.example.org/CanAudit", "@type": "ex:T"},
+            )
+        )
+        tro = TransparentResearchObject(
+            trs=trs, extra_context={"mytrs": "https://trs.example.org/"}
+        )
+        with pytest.raises(ValueError, match="describing what they may not"):
+            tro.save(tmp_path / "tro.jsonld")
 
     def test_legacy_keys_get_their_schema_names(self):
         with pytest.raises(

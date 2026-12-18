@@ -194,7 +194,10 @@ allow:
   beside `rdfs:subClassOf`, say) is refused when it loads; a declaration with
   one loads but cannot be saved. Keys are checked by what they mean, not how
   they are spelled, and so are the keys of any node nested in a value: a
-  `schema:owner` whose node carries a TROV term is refused too. A custom term
+  `schema:owner` whose node carries a TROV term is refused too, as is a
+  nested node with an `@id` and other keys that describes one of the
+  declaration's own nodes or a term of rdf, rdfs, schema.org or TROV. A
+  language-tagged value, `@list` and `@set` remain fine. A custom term
   may still give an `@type` that is a name or a list of names, none of them
   a keyword or a TROV class, such as `rdfs:Class`. This refuses profiles that still use the names written
   before 0.5.0, which TROV never defined and tro-checks reports
