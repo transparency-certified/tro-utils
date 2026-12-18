@@ -28,15 +28,9 @@ from .performance import (
     TrustedResearchPerformance,
 )
 from .trs import (
-    EXAMPLE_CAPABILITY_ID,
     TrustedResearchSystem,
-    capability_named_as_custom_term,
     custom_type_problem,
-    duplicate_capability_id,
-    duplicate_custom_term_id,
-    duplicate_procedure_id,
     iri_prefix,
-    validate_capability_id,
     validate_trs_id,
 )
 from .tsa import TimeStampingAuthority
@@ -49,8 +43,6 @@ from .vocabulary import (
     expand_iri,
     is_reserved_iri,
     is_trov_term,
-    trov_key_problem,
-    trov_keys,
     validate_trov_types,
 )
 
@@ -297,28 +289,19 @@ class TransparentResearchObject(TROVModel):
             filepath: Destination path (will be created/overwritten).
 
         Raises:
-            ValueError: If the TRS ``@id``, a capability ``@id``, or a
-                performance attribute's ``trov:warrantedBy`` does not conform,
-                if the TRS, a capability, an operating procedure or a custom
-                term has a key beside its typed fields that it cannot carry
-                (see :func:`~tro_utils.models.trs.refused_extra_keys`), if a capability or attribute has a
-                ``trov:`` type TROV does not define for it, if a capability or performance attribute
-                has a type of the TRS's own that the TRS does not declare
-                under ``trov:customTerm``, or a custom term does not
-                conform, if an operating procedure does not
-                conform or a performance's ``trov:procedure`` names none of
-                the TRS's, if the TRS's ``trov:disclaimer`` or
-                ``trov:limitation`` does not conform, if the extra context
-                rebinds a reserved prefix, or the creator claims the TRS
-                ``@id`` for another agent.  See
-                :func:`~tro_utils.models.trs.validate_trs_id` and
-                :func:`~tro_utils.models.trs.validate_capability_id`.
+            ValueError: If the TRS does not conform (see
+                :meth:`~tro_utils.models.trs.TrustedResearchSystem.problems`),
+                if a capability or attribute has a type TROV does not
+                define for it, or one of the TRS's own it does not declare,
+                if a claim is not warranted as TROV says, if a
+                performance's ``trov:procedure`` or ``trov:command`` does
+                not conform, if the extra context does not (see
+                :func:`validate_extra_context`), or if the creator claims
+                the TRS ``@id`` for another agent.
         """
         validate_trs_id(self.trs.trs_id, "TRS @id")
-        # First: a property given twice is read as not given, and the
-        # checks below would report its absence instead.
+        # First: the checks below rely on the TRS's capabilities.
         self._validate_trs_fields()
-        self._validate_capability_references()
         self._validate_trov_types()
         self._validate_custom_types()
         self._validate_performance_attribute_warrants()
@@ -330,44 +313,6 @@ class TransparentResearchObject(TROVModel):
         # byte-for-byte on disk on every platform.
         with open(filepath, "w", newline="\n") as f:
             json.dump(self.to_jsonld(), f, indent=2, sort_keys=True)
-
-    def _validate_capability_references(self) -> None:
-        """Check that capabilities, and the warrants pointing at them, conform.
-
-        A capability belongs to the TRS rather than to this declaration, so
-        both its own ``@id`` and every ``trov:warrantedBy`` that refers to it
-        have to name it the same way in any document -- a relative id resolves
-        against whichever document happens to contain it.
-        """
-        if self.trs.unreadable_capabilities:
-            raise ValueError(
-                f"trov:hasCapability entry "
-                f"{self.trs.unreadable_capabilities[0]!r} is not a node, such as "
-                f'{{"@id": "{EXAMPLE_CAPABILITY_ID}", '
-                f'"@type": "trov:CanProvideInternetIsolation"}}'
-            )
-        for capability in self.trs.capabilities:
-            validate_capability_id(
-                capability.capability_id,
-                f"capability @id for {capability.capability_type!r}",
-            )
-            problem = capability.extra_fields_problem()
-            if problem is not None:
-                raise ValueError(problem)
-        duplicate = duplicate_capability_id(self.trs.capabilities)
-        if duplicate is not None:
-            raise ValueError(
-                f"The TRS declares capability {duplicate!r} more than once"
-            )
-        for performance in self.performances:
-            for attribute in performance.attributes:
-                problem = attribute.warrant_problem()
-                if problem is not None:
-                    raise ValueError(problem)
-                validate_capability_id(
-                    attribute.warranted_by_id,
-                    f"trov:warrantedBy of {attribute.attribute_id!r}",
-                )
 
     def _validate_trov_types(self) -> None:
         """Check that every ``trov:`` capability and attribute type is one
@@ -397,53 +342,24 @@ class TransparentResearchObject(TROVModel):
             validate_trov_types(type_, defined, role)
 
     def _validate_custom_types(self) -> None:
-        """Check the TRS's ``trov:customTerm`` entries, that every
-        capability and performance attribute type not TROV's is declared
-        there, as a profile is checked when it loads, and that every TRO
-        attribute type is TROV's, as TROV gives no way to declare one.
+        """Check that every performance attribute type not TROV's is
+        declared under the TRS's ``trov:customTerm``, as capability types are
+        by the TRS's own check, and that every TRO attribute type is TROV's,
+        as TROV gives no way to declare one.
 
         Raises:
-            ValueError: If a custom term does not conform, two share an
-                ``@id``, a type of the TRS's own is not declared as one its
-                node may have (see
+            ValueError: If a type of the TRS's own is not declared as one
+                its node may have (see
                 :func:`~tro_utils.models.trs.custom_type_problem`), or a TRO
                 attribute type is not TROV's.
         """
-        if self.trs.unreadable_custom_terms:
-            raise ValueError(
-                f"trov:customTerm entry {self.trs.unreadable_custom_terms[0]!r} "
-                f"is not a node, such as "
-                f'{{"@id": "mytrs:CanProvideAuditLogging", '
-                f'"rdfs:subClassOf": {{"@id": "trov:TRSCapabilityType"}}}}'
-            )
-        for term in self.trs.custom_terms:
-            term.validate()
-        duplicate = duplicate_custom_term_id(self.trs.custom_terms)
-        if duplicate is not None:
-            raise ValueError(
-                f"The TRS declares custom term {duplicate!r} more than once"
-            )
-        clash = capability_named_as_custom_term(
-            self.trs.capabilities, self.trs.custom_terms
-        )
-        if clash is not None:
-            raise ValueError(
-                f"Capability {clash!r} has the @id of a custom term the TRS "
-                f"declares"
-            )
-        typed = [
-            (cap.capability_id, "capability", cap.capability_type)
-            for cap in self.trs.capabilities
-        ]
-        typed += [
-            (attr.attribute_id, "performance attribute", attr.attribute_type)
-            for perf in self.performances
-            for attr in perf.attributes
-        ]
-        for id_, role, type_ in typed:
-            problem = custom_type_problem(type_, role, self.trs.custom_terms)
-            if problem is not None:
-                raise ValueError(f"{id_}: {problem}")
+        for perf in self.performances:
+            for attr in perf.attributes:
+                problem = custom_type_problem(
+                    attr.attribute_type, "performance attribute", self.trs.custom_terms
+                )
+                if problem is not None:
+                    raise ValueError(f"{attr.attribute_id}: {problem}")
         for attr in self.attributes:
             if not is_trov_term(attr.attribute_type):
                 raise ValueError(
@@ -566,8 +482,7 @@ class TransparentResearchObject(TROVModel):
             The newly created :class:`TrustedResearchPerformance`.
 
         Raises:
-            ValueError: If the TRS's TROV properties do not conform, if a
-                referenced arrangement does not exist, if a required TRS
+            ValueError: If a referenced arrangement does not exist, if a required TRS
                 capability is missing, if an attribute type is neither
                 TROV's nor declared by the TRS, if a custom type is given
                 no warrant, if a warrant is not a capability of the TRS
@@ -580,9 +495,6 @@ class TransparentResearchObject(TROVModel):
             TROVCapability,
         )  # avoid circular at module level
 
-        # A capability or procedure given twice is read as absent; say so
-        # rather than that it is missing.
-        self._validate_trs_fields()
         if attrs is None:
             attrs = []
         if extra_attributes is None:
@@ -761,17 +673,13 @@ class TransparentResearchObject(TROVModel):
             The newly created :class:`TROAttribute`.
 
         Raises:
-            ValueError: If the TRS's TROV properties do not conform, if
-                *attr* is not a TRO attribute type, if a warrant is
+            ValueError: If *attr* is not a TRO attribute type, if a warrant is
                 neither a capability of the TRS nor a performance attribute of
                 this TRO, if a warrant is not of the kind TROV names for
                 *attr*, or if no warrant is given or found.
         """
         from tro_utils import TROAttributeType
 
-        # A capability given twice is read as absent; say so rather than
-        # that it is missing.
-        self._validate_trs_fields()
         value = compact_trov(attr.value if isinstance(attr, Enum) else attr)
         if value not in TROAttributeType:
             raise ValueError(
@@ -828,68 +736,42 @@ class TransparentResearchObject(TROVModel):
         )
 
     def _validate_trs_fields(self) -> None:
-        """Check how the TRS gives its TROV properties, and its
-        ``trov:disclaimer`` and ``trov:limitation``, as a profile is checked
-        when it loads.
+        """Check the TRS as a profile is checked when it loads.
 
         Raises:
             ValueError: Naming every problem; see
-                :func:`~tro_utils.models.trs.trov_fields_problem`.
+                :meth:`~tro_utils.models.trs.TrustedResearchSystem.problems`.
         """
         # Every problem at once, so that each run does not report only one.
-        problems = self.trs.problems({**_JSONLD_CONTEXT, **self.extra_context})
+        problems = self.trs.problems()
         if problems:
             raise ValueError(f"TRS {'; '.join(problems)}")
 
     def _validate_procedures(self) -> None:
-        """Check the TRS's operating procedures, and each performance's
-        ``trov:procedure`` and ``trov:command``, as :meth:`add_performance`
-        does.
+        """Check each performance's ``trov:procedure`` and ``trov:command``,
+        as :meth:`add_performance` does.
 
-        A loaded declaration with a malformed procedure, two procedures
-        with one ``@id``, a ``trov:procedure`` that is not a reference to
-        one the TRS declares, or a ``trov:command`` that is not one string
-        loads, but is not written back out as it is.
+        A loaded declaration with a ``trov:procedure`` that is not a
+        reference to a procedure the TRS declares, or a ``trov:command``
+        that is not one string, loads, but is not written back out as it is.
 
         Raises:
             ValueError: If any of these does not conform.
         """
-        if self.trs.unreadable_procedures:
-            raise ValueError(
-                f"trov:hasOperatingProcedure entry "
-                f"{self.trs.unreadable_procedures[0]!r} is not a node, such as "
-                f'{{"@id": "https://trs.example.org/procedure", '
-                f'"@type": "trov:OperatingProcedure"}}'
-            )
-        for procedure in self.trs.procedures:
-            procedure.validate()
-        duplicate = duplicate_procedure_id(self.trs.procedures)
-        if duplicate is not None:
-            raise ValueError(
-                f"The TRS declares operating procedure {duplicate!r} more than once"
-            )
         for performance in self.performances:
-            typed = {
-                "trov:procedure": performance.procedure_id,
-                "trov:command": performance.command,
-            }
+            # Left in extra_attributes by from_jsonld when malformed.
             extra = performance.extra_attributes
-            for term, value in typed.items():
-                # Left in extra_attributes by from_jsonld: given twice or
-                # under another TROV version, or else malformed.
-                problem = trov_key_problem(extra, term, value is not None)
-                keys = trov_keys(extra, term)
-                if problem is None and keys:
-                    value = extra[keys[0]]
-                    if term == "trov:procedure":
-                        problem = (
-                            f"{term} value {value!r} is not one reference, such "
-                            f'as {{"@id": "https://trs.example.org/procedure"}}'
-                        )
-                    else:
-                        problem = f"{term} value {value!r} is not one string"
-                if problem is not None:
-                    raise ValueError(f"{performance.performance_id}: {problem}")
+            if "trov:procedure" in extra:
+                raise ValueError(
+                    f"{performance.performance_id}: trov:procedure value "
+                    f"{extra['trov:procedure']!r} is not one reference, such "
+                    f'as {{"@id": "https://trs.example.org/procedure"}}'
+                )
+            if "trov:command" in extra:
+                raise ValueError(
+                    f"{performance.performance_id}: trov:command value "
+                    f"{extra['trov:command']!r} is not one string"
+                )
             if performance.procedure_id is not None:
                 try:
                     self._resolve_procedure(performance.procedure_id)
@@ -1019,6 +901,9 @@ class TransparentResearchObject(TROVModel):
         capabilities = self._capabilities_by_id()
         for performance in self.performances:
             for attribute in performance.attributes:
+                problem = attribute.warrant_problem()
+                if problem is not None:
+                    raise ValueError(problem)
                 warrant = attribute.warranted_by_id
                 if warrant not in capabilities:
                     raise ValueError(

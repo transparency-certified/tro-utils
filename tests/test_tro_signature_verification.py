@@ -333,19 +333,6 @@ class TestVerifySignature:
         with pytest.raises(RuntimeError, match="does not embed a public key"):
             TRO(filepath=signed_tro).verify_signature(use_embedded_key=True)
 
-    @pytest.mark.parametrize("use_embedded_key", [True, False])
-    def test_embedded_key_given_twice(self, signed_tro, use_embedded_key):
-        """A key under both spellings is reported as such, not as absent."""
-        with open(signed_tro) as fp:
-            data = json.load(fp)
-        trs = data["@graph"][0]["trov:wasAssembledBy"]
-        trs["https://w3id.org/trace/trov/0.2#publicKey"] = trs["trov:publicKey"]
-        with open(signed_tro, "w") as fp:
-            json.dump(data, fp, indent=2, sort_keys=True)
-
-        with pytest.raises(RuntimeError, match="trov:publicKey is given more than"):
-            TRO(filepath=signed_tro).verify_signature(use_embedded_key=use_embedded_key)
-
     def test_valid_signature_with_wrong_embedded_key(self, mislabeled_tro):
         result = TRO(filepath=mislabeled_tro).verify_signature()
 

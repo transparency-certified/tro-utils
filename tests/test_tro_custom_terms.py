@@ -116,20 +116,6 @@ class TestProfile:
         )
         assert len(trs.custom_terms) == 1
 
-    def test_read_in_full(self):
-        profile = {k: v for k, v in PROFILE.items() if k != "trov:customTerm"}
-        profile[TROV + "customTerm"] = PROFILE["trov:customTerm"]
-
-        trs = TrustedResearchSystem.from_profile(profile)
-
-        assert len(trs.custom_terms) == 2
-
-    def test_given_twice_is_refused(self):
-        with pytest.raises(ValueError, match="trov:customTerm is given more than"):
-            TrustedResearchSystem.from_profile(
-                {**PROFILE, TROV + "customTerm": PROFILE["trov:customTerm"]}
-            )
-
     def test_null_is_dropped(self):
         trs = TrustedResearchSystem.from_profile(
             {"@id": TRS_ID, "trov:customTerm": None}
@@ -259,7 +245,7 @@ class TestSave:
             ),
             (
                 [ATTRIBUTE_TERM],
-                f"{AUDIT_CAP}: 'mytrs:CanProvideAuditLogging' is not a capability type",
+                f"capability '{AUDIT_CAP}': 'mytrs:CanProvideAuditLogging' is not a capability type",
             ),
             (
                 [
@@ -270,7 +256,7 @@ class TestSave:
                         "rdfs:subClassOf": {"@id": "trov:TRSCapabilityType"},
                     },
                 ],
-                f"Capability '{AUDIT_CAP}' has the @id of a custom term",
+                f"capability '{AUDIT_CAP}' has the @id of a custom term",
             ),
             (
                 [CAPABILITY_TERM],

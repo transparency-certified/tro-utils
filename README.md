@@ -146,205 +146,96 @@ $ tro-utils --declaration sample_tro.jsonld performance list
 ## Upgrading to 0.8.0
 
 Declarations are now written in TROV 0.2: the `trov` prefix is
-`https://w3id.org/trace/trov/0.2#` and `trov:vocabularyVersion` is `"0.2"`,
-which TROV requires to match. TROV 0.2 defines the same terms as TROV 0.1, so
-for a declaration that used them correctly nothing else in what gets written
-changes. What changes is what tro-utils lets you write that TROV does not
-allow:
+`https://w3id.org/trace/trov/0.2#` and `trov:vocabularyVersion` is `"0.2"`.
+TROV 0.2 defines the same terms as TROV 0.1, so for a declaration that used
+them correctly nothing else in what gets written changes. What changes is what
+tro-utils lets you write that TROV does not allow. A TRS profile that breaks a
+rule is refused when it loads, with all its problems reported at once; a
+declaration that does loads, and can be reported on and verified, but cannot
+be saved, so not extended or signed.
 
-- **TROV 0.1 declarations do not load.** Building on, signing, verifying or
-  reporting on one is refused with a pointer to `tro-utils < 0.8.0`: check a
-  TRO with the release that made it. Nor does a declaration whose `trov` prefix
-  is not the namespace of the version it declares, or one in a TROV version
-  newer than 0.2.
-- **A capability or attribute with a TROV type TROV 0.2 does not define for it
-  cannot be saved**, whether written as a `trov:` name or as a full IRI. A TRS
-  profile listing `trov:CanDetectInternetAccess`, say, is refused as soon as it
-  is loaded, before anything is hashed.
-- **A capability needs an `@id` of its own, a URL, not a TROV term.** The
-  TRACE Specification gives the TRS and its capabilities full URLs, as they
-  are shared across TROs. Earlier releases named a profile capability
-  without `@id` by its type, and the README's example profile gave
-  `"@id": "trov:CanProvideInternetIsolation"` explicitly; either way the
-  capability became the same RDF node as the TROV class, and every
-  `trov:warrantedBy` pointed at the class. A profile capability without
-  `@id`, or with a TROV term as its `@id` (under `trov:` or in full), is now
-  refused when the profile loads. Give each a URL under a domain the TRS
-  controls, such as `https://trs.example.org/capability/internet-isolation`;
-  a compact IRI outside TROV, such as `ex:internet-isolation`, is still
-  accepted. No two capabilities may share an `@id`: in RDF they would be one
-  node of both types. A declaration made with such a profile loads, and can be
-  reported on and verified, but cannot be saved — so not extended or
-  signed — until its capability `@id`s and the warrants pointing at them are
-  changed. Changing them changes what the capability is called, so do it
-  once, for every TRO the TRS makes from then on. `attribute add -w` and
+- **TROV 0.1 declarations do not load.** Check a TRO with the release that
+  made it: building on, signing, verifying or reporting on one is refused with
+  a pointer to `tro-utils < 0.8.0`. So is a declaration whose `trov` prefix is
+  not the namespace of the version it declares, or one in a newer TROV.
+- **Capability and attribute types are TROV 0.2's.** `trov:CanDetectInternetAccess`,
+  `trov:CanRequireInputDataExistsBeforeRun` and their attributes are gone, as
+  no version of TROV defines them. Each capability or attribute has one
+  `@type`, a string.
+- **TRO attributes are separate from performance attributes.**
+  `performance add -a` takes only the seven performance-attribute types. The
+  claims about the TRO as a whole (`trov:InputsExcluded`,
+  `trov:CodeIncludedInTROPackage` and the like, plus the new
+  `trov:IdentifiesAllInputData`) are recorded with the new `attribute add`,
+  under `trov:hasAttribute`.
+- **A capability needs an `@id` of its own, a URL, not a TROV term.** Earlier
+  releases named a capability without `@id` by its type, and the README's
+  example profile gave `"@id": "trov:CanProvideInternetIsolation"`; either way
+  the capability was the same RDF node as the TROV class. Give each a URL
+  under a domain the TRS controls, such as
+  `https://trs.example.org/capability/internet-isolation` (a compact IRI
+  outside TROV, such as `ex:internet-isolation`, also works), and no two the
+  same one. This changes what the capability is called, so do it once, for
+  every TRO the TRS makes from then on. `attribute add -w` and
   `performance add -a TYPE=CAPABILITY_ID` name a capability by that URL.
-- **A capability keeps its other keys.** Earlier releases kept only a
-  capability's `@id` and `@type`, and dropped anything else (an
-  `rdfs:label`, or an `rdfs:seeAlso` link to the TRS's documentation of
-  the capability) without a word: from a profile, and from a loaded
-  declaration when it was saved again. Such keys are now written as given.
-  A key that would change what the capability is, or say something about
-  another node, is refused instead: a JSON-LD keyword such as `@context`,
-  `rdf:type`, or a TROV term.
-- **The same goes for the other keys of the TRS, its operating procedures
-  and its `trov:customTerm` entries.** A profile giving one of them a JSON-LD
-  keyword, `rdf:type`, a TROV term tro-utils does not read there, or another
-  spelling of a property the node already gives (`rdfs:subClassOf` in full
-  beside `rdfs:subClassOf`, say) is refused when it loads; a declaration with
-  one loads but cannot be saved. Keys are checked by what they mean, not how
-  they are spelled, and so are the keys of any node nested in a value: a
-  `schema:owner` whose node carries a TROV term is refused too, as is a
-  nested node with an `@id` and other keys that describes one of the
-  declaration's own nodes or a term of rdf, rdfs, schema.org or TROV. A
-  language-tagged value, `@list` and `@set` remain fine. A custom term
-  may still give an `@type` that is a name or a list of names, none of them
-  a keyword or a TROV class, such as `rdfs:Class`. This refuses profiles that still use the names written
-  before 0.5.0, which TROV never defined and tro-checks reports
-  (`trov-terms-known`): rename `trov:name`, `trov:description`,
-  `trov:owner`, `trov:contact` and `trov:url` to `schema:name`,
-  `schema:description`, `schema:owner`, `schema:email` and `schema:url`.
-  Reports on declarations written with those names still show them. A
-  profile's `@type`, which was dropped without a word, must now be
+- **Claims are warranted as TROV says.** A performance attribute is
+  warranted by exactly one capability of the type TROV pairs with it. A TRO
+  attribute needs, among its warrants, a capability of the paired type or,
+  for `trov:IdentifiesAllInputData`, a performance attribute; other warrants
+  may stand alongside unless TROV rules them out (a `trov:CanExcludeOutputs`
+  capability for `trov:InputsExcluded`, say). The TRACE Specification does
+  not yet say whether every warrant must fit; this is tro-utils' reading.
+- **Custom types are declared.** A capability or performance attribute of a
+  type of the TRS's own needs that type under the TRS's `trov:customTerm`,
+  as a subclass of `trov:TRSCapabilityType` or `trov:TRPAttributeType`. See
+  [The TRS profile](https://tro-utils.readthedocs.io/en/latest/usage.html#the-trs-profile).
+- **Operating procedures, `trov:procedure`, `trov:command`,
+  `trov:disclaimer` and `trov:limitation` are new in TROV 0.2.** A profile
+  declares procedures under `trov:hasOperatingProcedure`, and
+  `performance add -p` / `--command` records the one a performance followed
+  and the command that started it. `trov:disclaimer` is one string and
+  `trov:limitation` an array of distinct strings, even when there is one,
+  as tro-checks requires. The report shows all of these.
+- **The TRS and the nodes it defines keep their other keys, within limits.**
+  A capability used to lose every key but `@id` and `@type`; any other key of
+  the TRS, a capability, procedure or custom term is now written as given.
+  None may be a JSON-LD keyword, `rdf:type`, a TROV term other than the TROV
+  properties tro-utils reads (which it reads under their `trov:` names only),
+  or another spelling of a property the node already gives. That refuses
+  profiles that still use the names written before 0.5.0: rename
+  `trov:name`, `trov:description`, `trov:owner`, `trov:contact` and
+  `trov:url` to `schema:name`, `schema:description`, `schema:owner`,
+  `schema:email` and `schema:url`. A profile's `@type`, if given, must be
   `trov:TrustedResearchSystem`, `schema:Organization` or both, which is what
-  is written, however spelled; any other is refused, and a declaration whose
-  TRS has another loads but cannot be saved, where it lost the other type
-  before. A profile's problems, those of its capabilities, procedures and
-  custom terms included, are reported together.
-- **A capability or performance attribute of a type of the TRS's own needs
-  that type declared under the TRS's `trov:customTerm`**, as the TRACE
-  Specification requires: `{"@id": "mytrs:CanProvideAuditLogging",
-  "rdfs:subClassOf": {"@id": "trov:TRSCapabilityType"}}` for a capability
-  type, or `trov:TRPAttributeType` for a performance attribute type. Its
-  capabilities, like any other, each need their own `@id`, not the type's.
-  A TRS profile with an undeclared custom capability type is refused when it
-  loads; a declaration with an undeclared custom capability or performance
-  attribute type loads but cannot be saved. The declaration is matched as
-  written, so `mytrs:CanProvideAuditLogging` does not declare the same type
-  written in full. Each entry's `@id` must be an absolute or compact IRI
-  outside TROV, and its `rdfs:subClassOf` one reference to one of those two
-  classes; no two may share an `@id`. `performance add -a` now records a
-  custom-typed attribute, given its warrant as
-  `-a mytrs:AuditLogging=https://trs.example.org/capability/audit-logging`;
-  a TROV type may name its warrant the same way, which picks among several
-  capabilities of the paired type. TRO attribute types stay TROV's own: the
-  specification gives no way to declare a custom one.
-- **The only TROV types `performance add -a` accepts are the seven TRP
-  attribute types.** TRO-level attributes (`trov:InputsExcluded`,
-  `trov:OutputsExcluded`, `trov:AllInputDataIncludedInTROPackage`,
-  `trov:InputDataPersistedAfterRun`, `trov:OutputDataIncludedInTROPackage`,
-  `trov:CodeIncludedInTROPackage`) describe the TRO as a whole, and TROV does
-  not allow them on a performance; tro-checks reports a declaration carrying
-  one. Record them with the new `attribute add`, which puts them under
-  `trov:hasAttribute`. `trov:RequiredInputDataExistsBeforeRun` and
-  `trov:InternetAccessDetection` are gone, as no version of TROV defines them.
-- **A claim must be warranted as TROV says, or the declaration cannot be
-  saved.** A performance attribute must be warranted by a TRS capability of
-  the type TROV pairs with it (`trov:InternetAccessRecording` by a
-  `trov:CanRecordInternetAccess` capability), which `performance add` already
-  required. A TRO attribute needs, among its warrants, a capability of the
-  type TROV pairs with it, or, for `trov:IdentifiesAllInputData`, a
-  performance attribute. Other warrants may stand alongside if TROV says
-  nothing about them — a resource outside the declaration named by an
-  absolute IRI, or a capability or performance attribute of the TRS's own
-  type — but not if it rules them out: `trov:InputsExcluded` may be warranted
-  by a `trov:CanExcludeInputs` capability and `https://example.com/policy`,
-  not by a `trov:CanExcludeInputs` and a `trov:CanExcludeOutputs`
-  capability. The TRACE
-  Specification allows several warrants without saying whether each must
-  fit; this is tro-utils' reading. A loaded declaration that breaks these
-  rules — or has an empty `trov:warrantedBy`, or a warrant naming nothing in
-  the declaration and nothing outside it — loads but cannot be saved. A
-  warrant must be a reference, `{"@id": ...}` and nothing else: one with
-  more in it, which earlier releases wrote back as a bare reference, losing
-  the rest, is kept as written and cannot be saved. A performance attribute
-  has exactly one warrant; a declaration giving it none, or something other
-  than one reference, used to fail to load and now loads but cannot be
-  saved.
-- **A capability, performance attribute or TRO attribute has one `@type`, a
-  string**, as the TRACE Specification gives it. A profile or declaration
-  giving one several types, or none, is refused when it is read.
-- **Operating procedures, `trov:procedure` and `trov:command` are new in
-  TROV 0.2, and are checked.** A TRS profile may declare procedures under
-  `trov:hasOperatingProcedure`, and `performance add` records the one a
-  performance followed with `-p` and the command that started it with
-  `--command` (there is no `-c`, which is the global `--extra-context`);
-  the report shows both, and the TRS's `trov:disclaimer` and
-  `trov:limitation`. Profiles that already carried
-  `trov:hasOperatingProcedure` as a vendor key now have it checked when they
-  load: each procedure needs an `@id` that is an absolute IRI or a compact
-  IRI not under `trov`, and not a TROV term written in full, and an `@type`,
-  if given, of `trov:OperatingProcedure`; no two may share an `@id`.
-  `rdfs:label` and `rdfs:comment` are each at most one plain string, and
-  `rdfs:seeAlso` at most one `{"@id": ...}` reference. The TRS's
-  `trov:disclaimer` is one string, and its `trov:limitation` an array of
-  strings, one per limitation, even when there is one, as tro-checks
-  requires. tro-utils also refuses a blank disclaimer, an empty array, and
-  a blank or repeated limitation. A profile giving either in another form
-  is refused when it loads. A declaration whose procedures, disclaimer or
-  limitations, or whose performance's `trov:procedure` or `trov:command`,
-  break these rules — a procedure given as a bare IRI rather than a node, or
-  a `trov:procedure` naming no procedure of the TRS, say — loads but cannot
-  be saved. Each of these properties, and the TRS's `trov:hasCapability` and
-  `trov:publicKey`, is read under its `trov:` name or as a full IRI, but not
-  both, and not under another TROV version's namespace
-  (`https://w3id.org/trace/trov/0.1#limitation`, say); a profile or
-  declaration giving one that way is treated as breaking the rules. A
-  disclaimer, limitation, procedure or command that is `null` is dropped,
-  as JSON-LD ignores a property whose value is `null`.
+  is written.
 - **`--extra-context` may only add prefixes of its own**, as tro-checks
   requires: each maps a prefix to a namespace, an absolute IRI ending in `#`
   or `/`, such as `mytrs=https://example.org/mytrs#`. `rdf`, `rdfs`, `trov`
-  and `schema` keep their namespaces (rebinding `trov` made a declaration that
-  disagreed with its own version and could not be read back), and no other
-  prefix may stand for one of those namespaces or part of one (`tv=trov:`,
-  `w3=http://www.w3.org/`). A prefix without a trailing `#` or `/`, which
-  tro-checks refuses at Tier 3, is refused too. A declaration may still give
-  `@base`.
-- **Every command reports a profile or declaration it cannot use as an
-  error message** rather than a traceback, and exits with status 1: a TRS
-  profile that doesn't conform, a declaration this release can't read (a
-  TROV 0.1 one, say), or one that loads but breaks a rule when saved. So
-  does `performance add` for a missing capability or an unknown procedure.
-  Nothing is written.
+  and `schema` keep their namespaces, and no other prefix may stand for one
+  of those namespaces or part of one. A declaration may still give `@base`.
+- **Every command reports a profile or declaration it cannot use as an error
+  message** rather than a traceback, and exits with status 1. Nothing is
+  written.
 - **Python API:**
-  - `TransparentResearchObject` loses its `vocabulary_version` field: a
-    declaration is always written in TROV 0.2. Code that passes the fields
-    after it positionally must pass them by keyword instead.
-  - `TROVCapability` lists the 13 capability types of TROV 0.2. It loses
-    `REQUIRE_INPUT_DATA` (`trov:CanRequireInputDataExistsBeforeRun`) and
-    `NET_ACCESS` (`trov:CanDetectInternetAccess`), which TROV does not define.
-  - `TRPAttribute` lists the 7 performance-attribute types. It loses those two
-    keys, and the six TRO-level ones (`EXCLUDE_INPUT`, `EXCLUDE_OUTPUT`,
-    `ALL_DATA_INCLUDED`, `DATA_PERSIST`, `OUTPUT_INCLUDED`, `CODE_INCLUDED`),
-    which move to the new `TROAttributeType` alongside `IDENTIFIES_ALL_INPUT`
-    (`trov:IdentifiesAllInputData`). See
+  - `TransparentResearchObject` loses its `vocabulary_version` field. Code
+    that passes the fields after it positionally must pass them by keyword.
+  - `TROVCapability` lists the 13 capability types of TROV 0.2 and
+    `TRPAttribute` the 7 performance-attribute types. The six TRO-level types
+    move from `TRPAttribute` to the new `TROAttributeType`, alongside
+    `IDENTIFIES_ALL_INPUT`. See
     [Enums](https://tro-utils.readthedocs.io/en/latest/usage.html#enums).
-  - `TROAttribute.warranted_by_id` is now `warranted_by_ids`, a list, as
-    TROV allows a TRO attribute several warrants. A declaration with an array
-    of warrants, which earlier releases could not load, now loads.
-  - `TransparentResearchObject.add_attribute` and `TRO.add_attribute` record
-    a TRO attribute, and `TRO.list_attributes` lists them.
-  - `TrustedResearchSystem.procedures` holds the new `OperatingProcedure`
-    models, and `TrustedResearchPerformance` gains `procedure_id` and
-    `command`. `add_performance`, on both `TransparentResearchObject` and
-    `TRO`, takes `procedure` and `command`, and refuses them in
-    `extra_attributes`, where they could previously be passed.
-  - `TrustedResearchSystem.custom_terms` holds the new `CustomTerm` models.
-    An item of `add_performance`'s `attrs` may be a `(type, capability_id)`
-    tuple naming the attribute's warrant.
-  - `TRSCapability.from_profile_entry` requires an `@id`, and
-    `validate_capability_id` refuses a TROV term. `is_conforming_capability_id`
-    is now `is_conforming_trs_owned_id`, the rule capability, operating
-    procedure and custom term `@id`s share.
-  - `TRSCapability` gains `extra_fields`, holding a capability's keys other
-    than `@id` and `@type`.
-    `TRSCapability.extra_fields_problem()` reports the keys it cannot carry.
-  - `TrustedResearchSystem.extra_fields_problem()` does the same for the
-    TRS, and `refused_extra_keys` in `tro_utils.models.trs` is the rule all
-    four share. `TrustedResearchSystem.type_as_written` holds a loaded
-    declaration's TRS `@type`, which `trs_type_problem` checks. An `OperatingProcedure` or `CustomTerm` reports such keys
-    through `problems()`.
+  - `TROAttribute.warranted_by_id` is now `warranted_by_ids`, a list.
+    `add_attribute` (on `TransparentResearchObject` and `TRO`) records a TRO
+    attribute, and `TRO.list_attributes` lists them.
+  - `add_performance` takes `procedure` and `command`, and an item of its
+    `attrs` may be a `(type, capability_id)` tuple naming the warrant.
+  - New models: `OperatingProcedure` (`TrustedResearchSystem.procedures`)
+    and `CustomTerm` (`TrustedResearchSystem.custom_terms`).
+    `TrustedResearchPerformance` gains `procedure_id` and `command`,
+    `TRSCapability` gains `extra_fields`, and
+    `TrustedResearchSystem.problems()` lists what keeps a TRS from conforming.
+  - `is_conforming_capability_id` is now `is_conforming_trs_owned_id`, the
+    rule capability, procedure and custom term `@id`s share.
 
 ## Upgrading to 0.7.0
 
