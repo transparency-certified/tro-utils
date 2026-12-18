@@ -128,22 +128,37 @@ class TestTRSPropertiesInReport:
         assert "| URL          | https://example.org/trs |" in body
 
     def test_legacy_trov_properties_still_render(self, tmp_path):
-        """Reports over declarations written before the schema.org switch."""
-        body = self._render(
-            tmp_path,
+        """Reports over declarations written before the schema.org switch.
+
+        A profile with these keys is refused now, but a declaration that
+        carries them still loads and is reported on.
+        """
+        import json
+
+        from tro_utils.tro_utils import TRO
+
+        self._render(tmp_path, {"@id": "https://example.org/trs"})
+        path = tmp_path / "t.jsonld"
+        data = json.loads(path.read_text())
+        data["@graph"][0]["trov:wasAssembledBy"].update(
             {
-                "@id": "https://example.org/trs",
                 "trov:name": "old-trs",
                 "trov:description": "Old style",
                 "trov:owner": "Someone",
                 "trov:contact": "old@example.org",
                 "trov:url": "https://example.org/trs",
-                "trov:hasCapability": [],
-            },
+            }
         )
+        path.write_text(json.dumps(data))
+        report = tmp_path / "legacy.md"
+
+        TRO(filepath=str(path)).generate_report(str(DEFAULT_TEMPLATE), str(report))
+
+        body = report.read_text()
         assert "| Name         | old-trs |" in body
         assert "| Owner        | Someone |" in body
         assert "| Contact      | old@example.org |" in body
+        assert "| URL          | https://example.org/trs |" in body
 
     def test_no_blank_trs_rows(self, tmp_path):
         """The regression itself: every row must carry a value."""

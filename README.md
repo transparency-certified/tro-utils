@@ -187,6 +187,30 @@ allow:
   A key that would change what the capability is, or say something about
   another node, is refused instead: a JSON-LD keyword such as `@context`,
   `rdf:type`, or a TROV term.
+- **The same goes for the other keys of the TRS, its operating procedures
+  and its `trov:customTerm` entries.** A profile giving one of them a JSON-LD
+  keyword, `rdf:type`, a TROV term tro-utils does not read there, or another
+  spelling of a property the node already gives (`rdfs:subClassOf` in full
+  beside `rdfs:subClassOf`, say) is refused when it loads; a declaration with
+  one loads but cannot be saved. Keys are checked by what they mean, not how
+  they are spelled, and so are the keys of any node nested in a value: a
+  `schema:owner` whose node carries a TROV term is refused too, as is a
+  nested node with an `@id` and other keys that describes one of the
+  declaration's own nodes or a term of rdf, rdfs, schema.org or TROV. A
+  language-tagged value, `@list` and `@set` remain fine. A custom term
+  may still give an `@type` that is a name or a list of names, none of them
+  a keyword or a TROV class, such as `rdfs:Class`. This refuses profiles that still use the names written
+  before 0.5.0, which TROV never defined and tro-checks reports
+  (`trov-terms-known`): rename `trov:name`, `trov:description`,
+  `trov:owner`, `trov:contact` and `trov:url` to `schema:name`,
+  `schema:description`, `schema:owner`, `schema:email` and `schema:url`.
+  Reports on declarations written with those names still show them. A
+  profile's `@type`, which was dropped without a word, must now be
+  `trov:TrustedResearchSystem`, `schema:Organization` or both, which is what
+  is written, however spelled; any other is refused, and a declaration whose
+  TRS has another loads but cannot be saved, where it lost the other type
+  before. A profile's problems, those of its capabilities, procedures and
+  custom terms included, are reported together.
 - **A capability or performance attribute of a type of the TRS's own needs
   that type declared under the TRS's `trov:customTerm`**, as the TRACE
   Specification requires: `{"@id": "mytrs:CanProvideAuditLogging",
@@ -268,10 +292,17 @@ allow:
   declaration giving one that way is treated as breaking the rules. A
   disclaimer, limitation, procedure or command that is `null` is dropped,
   as JSON-LD ignores a property whose value is `null`.
-- **`--extra-context` cannot bind another prefix or term to TROV**, such as
-  `"tv": "https://w3id.org/trace/trov/0.2#"`. tro-utils recognises TROV terms
-  only under `trov` or written in full, so `tv:limitation` would skip every
-  check.
+- **`--extra-context` may only add prefixes and terms of its own.** Each
+  entry is checked by what it expands to, however it is written. None may
+  define a keyword such as `@vocab`; redefine a term of the `rdf`, `rdfs`,
+  `schema` or `trov` vocabularies (`{"trov:hasCapability": {"@type":
+  "@json"}}`); or stand for a keyword (`"kind": "@type"`), for a namespace
+  or term of those vocabularies (`"tv": "trov:"`, `"kind": "rdf:type"`), or
+  for part of one (`"w3": "http://www.w3.org/"`, under which
+  `w3:1999/02/22-rdf-syntax-ns#type` is `rdf:type`). A term definition
+  given as a node may give only `@id` and an `@type` that is a datatype or
+  `@id`. Any of these would let a key mean what its spelling hides: give a
+  node a second type, or skip a check.
 - **Every command reports a profile or declaration it cannot use as an
   error message** rather than a traceback, and exits with status 1: a TRS
   profile that doesn't conform, a declaration this release can't read (a
@@ -314,6 +345,11 @@ allow:
   - `TRSCapability` gains `extra_fields`, holding a capability's keys other
     than `@id` and `@type`.
     `TRSCapability.extra_fields_problem()` reports the keys it cannot carry.
+  - `TrustedResearchSystem.extra_fields_problem()` does the same for the
+    TRS, and `refused_extra_keys` in `tro_utils.models.trs` is the rule all
+    four share. `TrustedResearchSystem.type_as_written` holds a loaded
+    declaration's TRS `@type`, which `trs_type_problem` checks. An `OperatingProcedure` or `CustomTerm` reports such keys
+    through `problems()`.
 
 ## Upgrading to 0.7.0
 

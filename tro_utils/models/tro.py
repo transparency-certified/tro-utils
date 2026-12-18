@@ -42,7 +42,11 @@ from .tsa import TimeStampingAuthority
 from .vocabulary import (
     TROV_NAMESPACE,
     TROV_VOCABULARY_VERSION,
+    CORE_CONTEXT,
     compact_trov,
+    encloses_reserved,
+    expand_iri,
+    is_reserved_iri,
     is_trov_term,
     trov_key_problem,
     trov_keys,
@@ -60,44 +64,93 @@ _READ_BY_RELEASES_BEFORE = [
 #: The signing mechanism TROV predefines for a detached GPG signature.
 GPG_SIGNING = "trov:GPGSigning"
 
-_JSONLD_CONTEXT = {
-    "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
-    "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
-    "trov": TROV_NAMESPACE,
-    "schema": "https://schema.org/",
-}
+_JSONLD_CONTEXT = CORE_CONTEXT
 
 
 def validate_extra_context(extra_context: dict[str, Any]) -> None:
-    """Check that *extra_context* does not rebind a prefix tro-utils defines.
+    """Check that *extra_context* only adds prefixes and terms of its own.
 
     The ``trov`` prefix in particular has to stay the namespace of the
     version in ``trov:vocabularyVersion``, or the declaration disagrees with
     itself and can no longer be read.
 
-    Nor may another term or prefix stand for TROV -- ``"tv":
-    "https://w3id.org/trace/trov/0.2#"``, or an alias for one TROV term.
-    tro-utils recognises TROV terms only under ``trov`` or written in full,
-    so ``tv:limitation`` would pass every check unread.
+    tro-utils checks what keys mean by expanding them (see
+    :func:`~tro_utils.models.vocabulary.expand_iri`) against the core
+    prefixes, so no other entry may change what a key can expand to.  Each
+    entry is checked by what it expands to under the whole context, not by
+    how it is spelled:
+
+    * none may define a keyword, such as ``@vocab``, but ``@base``, which
+      only resolves relative ``@id`` values, and which the TRACE
+      Specification's own example gives;
+    * none may redefine a term of the ``rdf``, ``rdfs``, ``schema`` or
+      ``trov`` vocabularies, such as ``trov:hasCapability`` or
+      ``rdf:type``, however the term is written;
+    * none may stand for a keyword (``"kind": "@type"``), for a namespace
+      or term of those vocabularies (``"tv": "trov:"``, ``"r":
+      "http://www.w3.org/1999/02/22-rdf-syntax-ns#"``), or for part of one
+      (``"w3": "http://www.w3.org/"``, under which
+      ``w3:1999/02/22-rdf-syntax-ns#type`` is ``rdf:type``);
+    * a term definition given as a node may give only ``@id`` and an
+      ``@type`` that is not a keyword other than ``@id``: ``@reverse``,
+      ``@container`` or ``"@type": "@json"`` change what the values mean.
 
     Raises:
-        ValueError: If *extra_context* maps a reserved prefix elsewhere, or
-            another term to a TROV namespace or term.
+        ValueError: Naming the entry and why it is refused.
     """
-    for prefix, uri in extra_context.items():
-        if prefix in _JSONLD_CONTEXT:
-            if uri != _JSONLD_CONTEXT[prefix]:
+    context = {**_JSONLD_CONTEXT, **extra_context}
+    for term, definition in extra_context.items():
+        if term == "@base" and isinstance(definition, str):
+            continue
+        if term.startswith("@"):
+            raise ValueError(f"The extra context cannot define the keyword {term!r}")
+        if term in _JSONLD_CONTEXT:
+            if definition != _JSONLD_CONTEXT[term]:
                 raise ValueError(
-                    f"The {prefix!r} prefix is reserved for "
-                    f"{_JSONLD_CONTEXT[prefix]!r} and cannot be mapped to {uri!r}"
+                    f"The {term!r} prefix is reserved for "
+                    f"{_JSONLD_CONTEXT[term]!r} and cannot be mapped to "
+                    f"{definition!r}"
                 )
             continue
-        # A term definition may be an IRI or a node giving it as @id.
-        target = uri.get("@id") if isinstance(uri, dict) else uri
-        if is_trov_term(target):
+        # What the term would mean were it not defined here.
+        without = {k: v for k, v in context.items() if k != term}
+        if is_reserved_iri(expand_iri(term, without)):
             raise ValueError(
-                f"{prefix!r} cannot be mapped to {target!r}: TROV terms are "
-                f"written under the 'trov' prefix or in full"
+                f"The extra context cannot redefine {term!r}: terms of the "
+                f"rdf, rdfs, schema and trov vocabularies keep their meaning"
+            )
+        target = definition
+        if isinstance(definition, dict):
+            extra_keys = sorted(set(definition) - {"@id", "@type"})
+            datatype = definition.get("@type")
+            if extra_keys or (
+                datatype is not None
+                and (
+                    not isinstance(datatype, str)
+                    or (datatype.startswith("@") and datatype != "@id")
+                )
+            ):
+                raise ValueError(
+                    f"{term!r} cannot be defined as {definition!r}: a term "
+                    f"definition may give only @id and an @type that is a "
+                    f"datatype or @id"
+                )
+            target = definition.get("@id")
+            if target is None:
+                continue
+        if not isinstance(target, str):
+            raise ValueError(f"{term!r} cannot be mapped to {target!r}")
+        expanded = expand_iri(target, without)
+        if expanded.startswith("@"):
+            raise ValueError(
+                f"{term!r} cannot be mapped to {target!r}: keywords are "
+                f"written as themselves, as tro-utils checks keys as written"
+            )
+        if is_reserved_iri(expanded) or encloses_reserved(expanded):
+            raise ValueError(
+                f"{term!r} cannot be mapped to {target!r}: terms of the "
+                f"rdf, rdfs, schema and trov vocabularies are written under "
+                f"those prefixes or in full"
             )
 
 
@@ -280,8 +333,9 @@ class TransparentResearchObject(TROVModel):
         Raises:
             ValueError: If the TRS ``@id``, a capability ``@id``, or a
                 performance attribute's ``trov:warrantedBy`` does not conform,
-                if a capability has a key other than ``@id`` and ``@type``
-                that it cannot carry, if a capability or attribute has a
+                if the TRS, a capability, an operating procedure or a custom
+                term has a key beside its typed fields that it cannot carry
+                (see :func:`~tro_utils.models.trs.refused_extra_keys`), if a capability or attribute has a
                 ``trov:`` type TROV does not define for it, if a capability or performance attribute
                 has a type of the TRS's own that the TRS does not declare
                 under ``trov:customTerm``, or a custom term does not
@@ -816,9 +870,10 @@ class TransparentResearchObject(TROVModel):
             ValueError: Naming every problem; see
                 :func:`~tro_utils.models.trs.trov_fields_problem`.
         """
-        problem = self.trs.trov_fields_problem()
-        if problem is not None:
-            raise ValueError(f"TRS {problem}")
+        # Every problem at once, so that each run does not report only one.
+        problems = self.trs.problems({**_JSONLD_CONTEXT, **self.extra_context})
+        if problems:
+            raise ValueError(f"TRS {'; '.join(problems)}")
 
     def _validate_procedures(self) -> None:
         """Check the TRS's operating procedures, and each performance's

@@ -20,6 +20,98 @@ TROV_NAMESPACE = trov_namespace(str(TROV_VOCABULARY_VERSION))
 # What every TROV namespace starts with, whatever its version.
 _TROV_NAMESPACE_ROOT = "https://w3id.org/trace/trov/"
 
+#: The prefixes every declaration binds, and what each stands for.
+CORE_CONTEXT = {
+    "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+    "trov": TROV_NAMESPACE,
+    "schema": "https://schema.org/",
+}
+
+#: ``rdf:type`` in full: a key that is a second way to give a node a type.
+RDF_TYPE = CORE_CONTEXT["rdf"] + "type"
+
+# The namespaces of the vocabularies whose terms tro-utils reads or
+# writes: schema.org under either scheme, and TROV under any version.
+_RESERVED_NAMESPACES = (
+    CORE_CONTEXT["rdf"],
+    CORE_CONTEXT["rdfs"],
+    "https://schema.org/",
+    "http://schema.org/",
+    _TROV_NAMESPACE_ROOT,
+)
+
+
+def expand_iri(value: Any, context: dict[str, Any] | None = None) -> Any:
+    """Return what *value*, a key or a type, stands for under *context*.
+
+    This is JSON-LD's IRI expansion, as far as tro-utils needs it: a term
+    the context defines is replaced by its ``@id`` (or ``@reverse``), a
+    compact IRI whose prefix it defines by the prefix's IRI and the rest,
+    and a keyword or anything else is left as it is.  schema.org under
+    ``http`` is given as under ``https``, as both name the same terms.
+
+    Checks compare what keys mean, not how they are spelled, so that an
+    alias or a new prefix is not a way around them.
+
+    Args:
+        value: A key or type.  Anything but a string is returned as is.
+        context: The context, by default :data:`CORE_CONTEXT`.
+    """
+    context = CORE_CONTEXT if context is None else context
+    seen: set[str] = set()
+    while isinstance(value, str) and not value.startswith("@"):
+        if value in context:
+            term, rest = value, ""
+        else:
+            term, colon, rest = value.partition(":")
+            if not colon or rest.startswith("//") or term not in context:
+                break
+        if term in seen:
+            break
+        seen.add(term)
+        # A term definition: an IRI, or a node giving one.
+        definition = context[term]
+        if isinstance(definition, dict):
+            definition = definition.get("@id", definition.get("@reverse"))
+        if not isinstance(definition, str):
+            break
+        value = definition + rest
+    if isinstance(value, str) and value.startswith("http://schema.org/"):
+        value = "https://schema.org/" + value[len("http://schema.org/") :]
+    return value
+
+
+def is_reserved_iri(iri: Any) -> bool:
+    """Return whether *iri*, expanded, is a keyword or a term of the rdf,
+    rdfs, schema or trov vocabularies."""
+    return isinstance(iri, str) and (
+        iri.startswith("@") or iri.startswith(_RESERVED_NAMESPACES)
+    )
+
+
+def encloses_reserved(iri: str) -> bool:
+    """Return whether a prefix standing for *iri* could spell a term of a
+    reserved vocabulary: whether *iri* starts one of their namespaces."""
+    return any(namespace.startswith(iri) for namespace in _RESERVED_NAMESPACES)
+
+
+def type_names_problem(value: Any) -> str | None:
+    """Return what keeps *value*, an ``@type`` a node of the TRS's own
+    gives, from being one, or ``None``.
+
+    It must be a name, or a non-empty list of names, none of them a keyword
+    such as ``@json`` or a TROV class, which would make it a TROV node.
+    """
+    types = as_list(value)
+    if not types or not all(isinstance(t, str) and t for t in types):
+        return f"@type must be a name or a list of names; got {value!r}"
+    for type_ in types:
+        expanded = expand_iri(type_)
+        if expanded.startswith("@") or expanded.startswith(_TROV_NAMESPACE_ROOT):
+            return f"@type must not be a keyword or a TROV class; got {type_!r}"
+    return None
+
 
 def compact_trov(value: Any) -> Any:
     """Return *value*, an IRI, as a ``trov:`` compact IRI if it is in
@@ -42,7 +134,7 @@ def as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else [value]
 
 
-def _trov_name(value: Any) -> str | None:
+def trov_name(value: Any) -> str | None:
     """Return the local name of *value* if it names a TROV term, under the
     ``trov`` prefix or in full under any version's namespace."""
     if not isinstance(value, str):
@@ -66,14 +158,14 @@ def trov_keys(node: dict[str, Any], term: str) -> list[str]:
     :func:`null_trov_keys`).
     """
     name = term[len("trov:") :]
-    return [key for key in node if _trov_name(key) == name and node[key] is not None]
+    return [key for key in node if trov_name(key) == name and node[key] is not None]
 
 
 def null_trov_keys(node: dict[str, Any], term: str) -> list[str]:
     """Return the keys of *node* naming *term*, under any spelling, whose
     value is ``null``; a reader drops them, as JSON-LD ignores them."""
     name = term[len("trov:") :]
-    return [key for key in node if _trov_name(key) == name and node[key] is None]
+    return [key for key in node if trov_name(key) == name and node[key] is None]
 
 
 def read_trov_key(node: dict[str, Any], term: str) -> tuple[str | None, Any]:
