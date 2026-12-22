@@ -151,6 +151,42 @@ class TestArrangementCommands:
             ]
             assert not any(".git" in loc for loc in locations)
 
+    @pytest.mark.parametrize(
+        "ignore_args,expect_git",
+        [([], False), (["-i", "other"], True)],
+        ids=["default", "replaced"],
+    )
+    def test_arrangement_add_matches_snapshot_ignore_default(
+        self, runner, tmp_path, temp_workspace, trs_profile, ignore_args, expect_git
+    ):
+        """add and snapshot exclude .git by default; any -i replaces it."""
+        (temp_workspace / ".git").mkdir()
+        (temp_workspace / ".git" / "HEAD").write_text("ref")
+        tro_file = tmp_path / "test_tro.jsonld"
+        snap_file = tmp_path / "snap.jsonld"
+        result = runner.invoke(
+            cli,
+            ["--declaration", str(tro_file), "--profile", trs_profile]
+            + ["arrangement", "add", *ignore_args, str(temp_workspace)],
+        )
+        assert result.exit_code == 0, result.output
+        result = runner.invoke(
+            cli,
+            ["arrangement", "snapshot", *ignore_args]
+            + ["-o", str(snap_file), str(temp_workspace)],
+        )
+        assert result.exit_code == 0, result.output
+
+        with open(tro_file) as f:
+            arrangement = json.load(f)["@graph"][0]["trov:hasArrangement"][0]
+        added = {loc["trov:path"] for loc in arrangement["trov:hasArtifactLocation"]}
+        with open(snap_file) as f:
+            snapped = {
+                loc["trov:path"] for loc in json.load(f)["trov:hasArtifactLocation"]
+            }
+        assert added == snapped
+        assert (".git/HEAD" in added) is expect_git
+
     def test_arrangement_list(self, runner, tmp_path, temp_workspace, trs_profile):
         """Test listing arrangements via CLI."""
         tro_file = tmp_path / "test_tro.jsonld"

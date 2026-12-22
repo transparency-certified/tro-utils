@@ -817,7 +817,15 @@ def info(ctx, verbose):
     help="Compute an arrangement snapshot from a directory and save it to a file"
 )
 @click.option("--comment", "-m", type=click.STRING, required=False)
-@click.option("--ignore_dir", "-i", type=click.STRING, required=False, multiple=True)
+@click.option(
+    "--ignore_dir",
+    "-i",
+    type=click.STRING,
+    required=False,
+    multiple=True,
+    help="Directory name to exclude (repeatable). Defaults to .git; "
+    "any -i replaces the default rather than adding to it.",
+)
 @click.option(
     "--output",
     "-o",
@@ -847,7 +855,15 @@ def snapshot(ctx, directory, ignore_dir, comment, output, hash_algorithms):
     help="Add an arrangement to the TRO from a directory or a pre-computed snapshot"
 )
 @click.option("--comment", "-m", type=click.STRING, required=False)
-@click.option("--ignore_dir", "-i", type=click.STRING, required=False, multiple=True)
+@click.option(
+    "--ignore_dir",
+    "-i",
+    type=click.STRING,
+    required=False,
+    multiple=True,
+    help="Directory name to exclude (repeatable). Defaults to .git; "
+    "any -i replaces the default rather than adding to it.",
+)
 @click.option(
     "--from-snapshot",
     type=click.Path(exists=True),
@@ -895,7 +911,10 @@ def add(ctx, directory, ignore_dir, comment, from_snapshot, hash_algorithms):
         tro.add_arrangement_from_snapshot(from_snapshot, comment=comment)
     else:
         tro.add_arrangement(
-            directory, ignore_dirs=ignore_dir, comment=comment, hasher=hasher
+            directory,
+            ignore_dirs=list(ignore_dir) or None,
+            comment=comment,
+            hasher=hasher,
         )
     tro.save()
 
