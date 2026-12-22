@@ -42,7 +42,7 @@ It uses the `Click` library to define commands and options. Here's a summary of 
 
 7. **`schema:creator` is a person or an organization**: it serialises as a `schema:Person` or `schema:Organization` node rather than a bare name. `--tro-creator` supplies the name and `--tro-creator-type` says which of the two it is (default: `organization`). With neither given, the TRO is credited to the TRS that assembled it: `trov:wasAssembledBy` already defines the TRS, so `schema:creator` just references it by `@id` rather than defining it a second time. Such a creator keeps following the TRS, so correcting the TRS `@id` corrects it too, and `tro.creator` and the report still name the TRS. A creator that carries the TRS `@id` but describes some other agent is reported, and a declaration carrying one cannot be saved.
 
-8. **Timestamps are timezone-aware**: `trov:startedAtTime`, `trov:endedAtTime` and `schema:dateCreated` always carry a UTC offset. A value given without one — `--start 2024-03-01T09:22:01`, or an offset-less timestamp in an older declaration — is read as local wall-clock time and stamped with the local offset, preserving the instant rather than relabelling it. Pass an explicit offset when the recording host and the reading host may sit in different zones.
+8. **Timestamps are timezone-aware**: `trov:startedAtTime`, `trov:endedAtTime` and `schema:dateCreated` always carry a UTC offset. A value given without one, such as `--start 2024-03-01T09:22:01`, is read as local wall-clock time and stamped with the local offset, preserving the instant rather than relabelling it. An offset-less timestamp in a declaration, written by an older tro-utils or another tool, is read as UTC, so it means the same instant wherever it is read.
 
 9. **Declarations are reproducible**: artifacts and their locations are ordered by path, not by the order the filesystem happened to report them, so scanning the same tree twice — on two machines, or on two filesystems — yields the same artifact `@id`s and byte-identical output.
 
@@ -213,6 +213,10 @@ be saved, so not extended or signed.
   or `/`, such as `mytrs=https://example.org/mytrs#`. `rdf`, `rdfs`, `trov`
   and `schema` keep their namespaces, and no other prefix may stand for one
   of those namespaces or part of one. A declaration may still give `@base`.
+- **An offset-less timestamp in a declaration is read as UTC**, not as the
+  reader's local time, so `performance list -v` and `report` show the same
+  instant in every zone. tro-utils has written an offset since 0.5.0; this
+  matters for declarations made by other tools.
 - **Every command reports a profile or declaration it cannot use as an error
   message** rather than a traceback, and exits with status 1. Nothing is
   written.

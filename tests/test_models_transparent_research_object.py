@@ -62,14 +62,13 @@ class TestTransparentResearchObject:
         assert tro.date_created.tzinfo is not None
 
     def test_offsetless_date_created_parsed_as_aware(self):
-        """Legacy declarations written without an offset load as local time."""
+        """Legacy declarations written without an offset load as UTC."""
         tro = self._make_tro()
         jld = tro.to_jsonld()
         jld["@graph"][0]["schema:dateCreated"] = "2026-03-27T13:37:05.646960"
         restored = TransparentResearchObject.from_jsonld(jld)
-        assert (
-            restored.date_created
-            == datetime.datetime(2026, 3, 27, 13, 37, 5, 646960).astimezone()
+        assert restored.date_created == datetime.datetime(
+            2026, 3, 27, 13, 37, 5, 646960, tzinfo=datetime.timezone.utc
         )
 
     def test_date_created_offset_preserved(self):

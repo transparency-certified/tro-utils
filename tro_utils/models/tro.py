@@ -16,7 +16,7 @@ from typing import Any
 
 from packaging.version import InvalidVersion, Version
 
-from ._base import TROVModel, aware_now, ensure_aware
+from ._base import TROVModel, aware_now, ensure_aware, read_timestamp
 from .agent import ORGANIZATION, Agent
 from .arrangement import ArtifactArrangement
 from .attribute import TROAttribute
@@ -1105,10 +1105,8 @@ class TransparentResearchObject(TROVModel):
         date_created_raw = graph.get("schema:dateCreated")
         if date_created_raw:
             try:
-                # Timestamps without an offset are assumed to be local time.
-                date_created = ensure_aware(
-                    datetime.datetime.fromisoformat(date_created_raw)
-                )
+                # Timestamps without an offset are assumed to be UTC.
+                date_created = read_timestamp(date_created_raw)
             except ValueError:
                 date_created = aware_now()
         else:

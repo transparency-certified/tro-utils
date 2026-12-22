@@ -1,6 +1,9 @@
 """Unit tests for PerformanceAttribute, TrustedResearchPerformance, and TROAttribute."""
 
 import datetime
+import time
+
+import pytest
 
 from tro_utils.models import (
     ArrangementBinding,
@@ -100,7 +103,7 @@ class TestTrustedResearchPerformance:
             assert datetime.datetime.fromisoformat(jld[key]).tzinfo is not None
 
     def test_offsetless_jsonld_parsed_as_aware(self):
-        """Legacy declarations written without an offset load as local time."""
+        """Legacy declarations written without an offset load as UTC."""
         trp = TrustedResearchPerformance.from_jsonld(
             {
                 "@id": "trp/0",
@@ -111,10 +114,31 @@ class TestTrustedResearchPerformance:
         )
         assert trp.started_at.tzinfo is not None
         assert trp.ended_at.tzinfo is not None
-        assert (
-            trp.started_at
-            == datetime.datetime(2026, 3, 27, 13, 37, 5, 646960).astimezone()
+        assert trp.started_at == datetime.datetime(
+            2026, 3, 27, 13, 37, 5, 646960, tzinfo=datetime.timezone.utc
         )
+        assert trp.ended_at.utcoffset() == datetime.timedelta(0)
+
+    @pytest.mark.skipif(not hasattr(time, "tzset"), reason="needs time.tzset")
+    def test_offsetless_jsonld_ignores_reader_zone(self, monkeypatch):
+        """The reader's zone does not change what an offset-less value means."""
+        monkeypatch.setenv("TZ", "America/New_York")
+        time.tzset()
+        try:
+            trp = TrustedResearchPerformance.from_jsonld(
+                {
+                    "@id": "trp/0",
+                    "@type": "trov:TrustedResearchPerformance",
+                    "trov:endedAtTime": "2026-09-20T09:01:22.361277",
+                }
+            )
+            assert (
+                trp.to_jsonld()["trov:endedAtTime"]
+                == "2026-09-20T09:01:22.361277+00:00"
+            )
+        finally:
+            monkeypatch.undo()
+            time.tzset()
 
     def test_aware_jsonld_roundtrip_preserves_offset(self):
         trp = TrustedResearchPerformance.from_jsonld(

@@ -27,6 +27,29 @@ def ensure_aware(value: datetime.datetime | None) -> datetime.datetime | None:
     return value.astimezone()
 
 
+def read_timestamp(value: str) -> datetime.datetime:
+    """Parse a timestamp read from a declaration, assuming UTC if it has no offset.
+
+    Unlike :func:`ensure_aware`, which is for values the user gives now, a
+    naive timestamp in a declaration was written on a host whose zone is
+    unknown, so the reader's zone is no better a guess than any other.  UTC
+    at least reads the same everywhere.
+
+    Args:
+        value: An ISO 8601 date-time.
+
+    Returns:
+        A timezone-aware datetime.
+
+    Raises:
+        ValueError: If *value* is not an ISO 8601 date-time.
+    """
+    parsed = datetime.datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed
+
+
 def aware_now() -> datetime.datetime:
     """Return the current local time as a timezone-aware datetime."""
     return datetime.datetime.now().astimezone()
