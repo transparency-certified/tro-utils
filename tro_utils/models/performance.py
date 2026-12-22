@@ -12,7 +12,7 @@ from .vocabulary import (
     reference_id,
     single_type,
 )
-from ._base import TROVModel, ensure_aware
+from ._base import TROVModel, ensure_aware, read_timestamp
 
 
 @dataclass
@@ -202,10 +202,10 @@ class TrustedResearchPerformance(TROVModel):
         """
 
         def _parse_dt(value: str | None) -> datetime.datetime | None:
-            """Parse an ISO 8601 timestamp, assuming local time if no offset."""
+            """Parse an ISO 8601 timestamp, assuming UTC if no offset."""
             if value is None:
                 return None
-            return ensure_aware(datetime.datetime.fromisoformat(value))
+            return read_timestamp(value)
 
         attributes = [
             PerformanceAttribute.from_jsonld(attr)
